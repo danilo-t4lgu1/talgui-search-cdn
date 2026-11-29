@@ -4670,14 +4670,15 @@ function tgRecLimpar() { try { window.localStorage.removeItem(TG_REC_CHAVE); } c
 // origem: 'overlay' | 'pagina' | 'zero' (so vai para a medicao, no parametro reason). Devolve [<a class="tg-busca-chip">] (so os chips validos).
 function tgChipsNos(origem) {
   var lista = typeof TG_CHIPS_EM_ALTA !== 'undefined' && Array.isArray(TG_CHIPS_EM_ALTA) ? TG_CHIPS_EM_ALTA : [], nos = [], i, c, href, a;
-  function ligar(no, pos) { no.addEventListener('click', function () { try { tgMedirOrigem('chip:' + origem); emitir('tg_busca_chip', { position: pos, reason: origem }); } catch (e) {} }); }
+  // 29/11 (Danilo: rastrear os cliques em chip): o nome do chip vai no reason (dimensao ja registrada no GA4), como 'overlay:Vestidos'; o termo do chip vai no search_term
+  function ligar(no, pos, rot, termo) { no.addEventListener('click', function () { try { tgMedirOrigem('chip:' + origem + ':' + rot); emitir('tg_busca_chip', { position: pos, reason: origem + ':' + rot, search_term: termo }); } catch (e) {} }); }
   for (i = 0; i < lista.length; i++) {
     c = lista[i];
     if (!c || typeof c.rotulo !== 'string' || !c.rotulo) { continue; }
     href = typeof c.href === 'string' ? c.href : (typeof c.consulta === 'string' && c.consulta ? urlBusca(c.consulta) : null);
     if (!href || !tgHrefOk(href)) { continue; }
     a = el('a', { 'class': 'tg-busca-chip', href: href }, [c.rotulo]);
-    ligar(a, nos.length + 1);
+    ligar(a, nos.length + 1, String(c.rotulo).slice(0, 40), typeof c.consulta === 'string' ? c.consulta : c.rotulo);
     nos.push(a);
   }
   return nos;
@@ -9060,14 +9061,15 @@ function tgRecLimpar() { try { window.localStorage.removeItem(TG_REC_CHAVE); } c
 // origem: 'overlay' | 'pagina' | 'zero' (so vai para a medicao, no parametro reason). Devolve [<a class="tg-busca-chip">] (so os chips validos).
 function tgChipsNos(origem) {
   var lista = typeof TG_CHIPS_EM_ALTA !== 'undefined' && Array.isArray(TG_CHIPS_EM_ALTA) ? TG_CHIPS_EM_ALTA : [], nos = [], i, c, href, a;
-  function ligar(no, pos) { no.addEventListener('click', function () { try { tgMedirOrigem('chip:' + origem); emitir('tg_busca_chip', { position: pos, reason: origem }); } catch (e) {} }); }
+  // 29/11 (Danilo: rastrear os cliques em chip): o nome do chip vai no reason (dimensao ja registrada no GA4), como 'overlay:Vestidos'; o termo do chip vai no search_term
+  function ligar(no, pos, rot, termo) { no.addEventListener('click', function () { try { tgMedirOrigem('chip:' + origem + ':' + rot); emitir('tg_busca_chip', { position: pos, reason: origem + ':' + rot, search_term: termo }); } catch (e) {} }); }
   for (i = 0; i < lista.length; i++) {
     c = lista[i];
     if (!c || typeof c.rotulo !== 'string' || !c.rotulo) { continue; }
     href = typeof c.href === 'string' ? c.href : (typeof c.consulta === 'string' && c.consulta ? urlBusca(c.consulta) : null);
     if (!href || !tgHrefOk(href)) { continue; }
     a = el('a', { 'class': 'tg-busca-chip', href: href }, [c.rotulo]);
-    ligar(a, nos.length + 1);
+    ligar(a, nos.length + 1, String(c.rotulo).slice(0, 40), typeof c.consulta === 'string' ? c.consulta : c.rotulo);
     nos.push(a);
   }
   return nos;

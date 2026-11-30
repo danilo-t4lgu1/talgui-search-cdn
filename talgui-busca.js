@@ -2344,7 +2344,43 @@ function linhaPix(v) { var x = precoPix(v); return x ? el('span', { 'class': 'tg
  */
 var TG_GA4 = 'G-QK83GW3WCR';
 var TG_PARAMS = ['engine_version', 'engine_mode', 'engine_group', 'page_type', 'position', 'query_len', 'had_correction', 'results_count', 'rescue_type', 'reason',
-  'search_term', 'origin', 'item_id', 'value', 'currency'];
+  'search_term', 'origin', 'item_id', 'value', 'currency', 'tempo_s'];
+// 29/11 (Danilo: pedidos e faturamento de quem usou a busca): na primeira interacao com a busca a visitante ganha a propriedade de usuario
+// tg_busca_usou = 'sim' no GA4 (dimensao de escopo usuario), repetida em toda pagina por 30 dias (marca so com a data, no localStorage).
+var TG_USOU_CHAVE = 'tg_busca_usou', TG_USOU_MS = 30 * 24 * 3600 * 1000, tgUsouFeito = false;
+function tgUsouAplicar() {
+  try { if (typeof window.gtagTN === 'function') { window.gtagTN('set', 'user_properties', { tg_busca_usou: 'sim' }); } } catch (e) {}
+}
+function tgUsouMarcar() {
+  if (tgUsouFeito) { return; }
+  tgUsouFeito = true;
+  try { window.localStorage.setItem(TG_USOU_CHAVE, String(Date.now())); } catch (e) {}
+  tgUsouAplicar();
+}
+function tgUsouLembrar() {
+  var t;
+  try { t = Number(window.localStorage.getItem(TG_USOU_CHAVE)); } catch (e) { t = 0; }
+  if (t > 0 && Date.now() - t < TG_USOU_MS) { tgUsouFeito = true; tgUsouAplicar(); }
+}
+// 29/11: tempo com a busca aberta ('busca') e com o modal da peca aberto ('modal'), em segundos (metrica tempo_s, ate 30 min), no fechar ou quando a
+// pagina e trocada com eles abertos (clique numa peca). Eventos tg_busca_tempo e tg_qv_tempo, com reason (como fechou) e page_type (onde estava).
+var tgTempos = {};
+function tgTipoPagina() {
+  var p = '';
+  try { p = window.location.pathname; } catch (e) {}
+  return p === '/' ? 'home' : /^\/produtos\//.test(p) ? 'produto' : /^\/search/.test(p) ? 'search' : 'categoria';
+}
+function tgTempoInicio(qual) { tgTempos[qual] = Date.now(); }
+function tgTempoDescartar(qual) { delete tgTempos[qual]; }
+function tgTempoFim(qual, motivo) {
+  var t0 = tgTempos[qual], s;
+  if (!t0) { return; }
+  delete tgTempos[qual];
+  s = Math.round((Date.now() - t0) / 1000);
+  if (!(s >= 0)) { return; }
+  emitir(qual === 'modal' ? 'tg_qv_tempo' : 'tg_busca_tempo', { tempo_s: Math.min(s, 1800), reason: String(motivo || 'fechou').slice(0, 20), page_type: tgTipoPagina() });
+}
+try { window.addEventListener('pagehide', function () { tgTempoFim('modal', 'saiu'); tgTempoFim('busca', 'saiu'); }); } catch (e) {}
 // 26/11 (Danilo autorizou o termo digitado, com filtro): o termo vai em minusculas, sem acento a mais que o digitado, ate 40 letras; nunca com @
 // (e-mail) nem com 5 ou mais digitos seguidos (telefone, CPF, CEP, numero de pedido).
 var TG_TERMO_CHAVE = 'tg_busca_termo', TG_ORIGEM_CHAVE = 'tg_busca_origem';
@@ -2420,6 +2456,8 @@ function emitir(nome, params) {
     if (ev.value !== undefined && ev.currency === undefined) { ev.currency = 'BRL'; }
     // Teste A/B (pacote D): todo evento tg_busca_* leva o grupo da visitante ('novo'), vindo do contexto do carregador. Sem grupo (modos preview/on), nada.
     if (typeof tgCtx !== 'undefined' && tgCtx && tgCtx.grupo === 'novo') { ev.engine_group = 'novo'; }
+    // interacao de verdade com a busca (nao conta: motor carregou, motor desligado, nem os eventos de tempo) marca a visitante
+    if (/^tg_(busca|qv)_/.test(nome) && !/^tg_busca_(ativa|off|tempo)$/.test(nome) && nome !== 'tg_qv_tempo') { tgUsouMarcar(); }
     try {
       if (window.dataLayer && typeof window.dataLayer.push === 'function') {
         var d = { event: nome }; for (k in ev) { d[k] = ev[k]; }
@@ -2438,13 +2476,34 @@ function emitir(nome, params) {
 /* ---- src/injetor/catalogo.js ---- */
 /*
  * Catalogo que falha fechado (PRV-03): qualquer problema devolve { motivo } e o motor desiste em silencio.
- * Sem copia no armazenamento da sessao, sem global da pagina. Campos do catalogo: id, n, s, c, p, pp, i, t, b, sz e g (opcional, tags de ocasiao).
+ * Sem global da pagina. Desde 29/11 o ultimo catalogo bom fica no localStorage (tg_busca_cat, 48 h, revalidado na leitura como se viesse da rede). Campos do catalogo: id, n, s, c, p, pp, i, t, b, sz e g (opcional, tags de ocasiao).
  */
 var TG_CAT_MAX_BYTES = 2 * 1024 * 1024;
 var TG_CAT_MIN = 50;
 // Tempo limite do catalogo (L21): 4 s. Em 3G o arquivo (65 KB comprimido) leva cerca de 2,5 s mesmo sozinho e, com a pagina da loja
 // ocupando a linha principal (CPU lenta), o limite antigo de 2 s vencia com o catalogo ja baixado. A nativa segue usavel durante a espera.
 var TG_CAT_TIMEOUT_MS = 4000;
+// 29/11 (GA4: ~1.400 cat_timeout e ~1.200 cat_rede em 4 dias, quase todos em segundo plano, em paginas pesadas como /sale): o download em segundo
+// plano, sem ninguem esperando, ganha mais tempo; quem tocou na lupa espera no maximo TG_CAT_ESPERA_MS (com esqueleto na tela) e depois a nativa assume.
+var TG_CAT_FUNDO_MS = 15000;
+var TG_CAT_ESPERA_MS = 6000;
+// Copia do ultimo catalogo bom no aparelho (dado publico: nomes, precos, tamanhos), usada na hora e renovada a cada pagina em segundo plano.
+var TG_CAT_LS = 'tg_busca_cat';
+var TG_CAT_LS_MAX_MS = 48 * 3600 * 1000;
+function tgCatGuardadoLer(st, url, agora) {
+  var o, d;
+  try {
+    o = JSON.parse(st.getItem(TG_CAT_LS));
+    if (!o || o.u !== url || typeof o.t !== 'number' || typeof o.d !== 'string' || agora < o.t || agora - o.t > TG_CAT_LS_MAX_MS) { return null; }
+    d = JSON.parse(o.d);
+    return validarCatalogo(d, o.d.length);
+  } catch (e) { return null; }
+}
+function tgCatGuardadoGravar(st, url, bruto, agora) {
+  try { if (typeof bruto === 'string' && bruto.length <= TG_CAT_MAX_BYTES) { st.setItem(TG_CAT_LS, JSON.stringify({ u: url, t: agora, d: bruto })); } } catch (e) {
+    try { st.removeItem(TG_CAT_LS); } catch (e2) {}
+  }
+}
 
 // Tag de ocasiao aceita no campo g: minuscula, sem acento, 1 a 30 caracteres de a-z, 0-9, espaco, sublinhado e hifen.
 var TG_CAT_G_RE = /^[a-z0-9][a-z0-9 _-]{0,29}$/;
@@ -2531,7 +2590,7 @@ function carregarCatalogo(url, timeoutMs, validar) {
         if (!Array.isArray(dados)) { return fim({ motivo: 'cat_formato' }); }
         if (dados.length < TG_CAT_MIN) { return fim({ motivo: 'cat_poucos' }); }
         itens = validar(dados, txt.length);
-        return fim(itens ? { itens: itens } : { motivo: 'cat_poucos' });
+        return fim(itens ? { itens: itens, bruto: txt } : { motivo: 'cat_poucos' });
       });
     })['catch'](function () {
       return fim({ motivo: esgotou ? 'cat_timeout' : 'cat_rede' });
@@ -3972,6 +4031,7 @@ function tgQvFechar(motivo) {
   if (!S) { return; }
   tgQvAtivo = null;
   S.fechado = true;
+  try { tgTempoFim('modal', motivo || 'fechou'); } catch (e) {}
   try { if (motivo !== 'voltar' && motivo !== 'trocou' && typeof tgHistFechar === 'function') { tgHistFechar('modal'); } } catch (e) {}
   try { document.removeEventListener('keydown', S.teclas, true); } catch (e) {}
   try { tgQvLimpar(S); } catch (e) {}
@@ -4053,6 +4113,7 @@ function tgQuickViewAbrir(item, opcoes) {
     tgQvPor(raiz);
     try { painel.focus({ preventScroll: true }); } catch (e) {}
     tgQvEmitir(S, 'tg_qv_abrir', { position: S.irmaos.indexOf(item), results_count: S.irmaos.length });
+    try { tgTempoInicio('modal'); } catch (e) {}
     tgQvPeIniciar(S);
     tgQvPintar(S);
     tgQvCarregar(S);
@@ -4474,6 +4535,7 @@ function tgQuickViewConjunto(conj, opcoes) {
     tgQvPor(raiz);
     try { painel.focus({ preventScroll: true }); } catch (e) {}
     tgQvEmitir(S, 'tg_qv_abrir', { position: 0, results_count: 2, reason: 'conjunto' });
+    try { tgTempoInicio('modal'); } catch (e) {}
     S.partes.forEach(function (x) {
       tgQvConjPintarParte(S, x);
       tgVariantesDoProduto(x.item).then(function (d) {
@@ -5389,6 +5451,7 @@ function tgOvAbrir(valor, nativo) {
   if (nativo) { tgOv.nativo = nativo; }
   ja = tgOv.aberto;
   tgOv.aberto = true;
+  if (!ja) { try { tgTempoInicio('busca'); } catch (e) {} }
   tgOv.raiz.classList.remove('tg-busca-oculto');
   tgOv.raiz.classList.add('tg-busca-aberto');
   document.documentElement.classList.add('tg-busca-trava');
@@ -5407,6 +5470,7 @@ function tgOvAbrir(valor, nativo) {
 function tgOvDesistir(nativo) {
   var st, estava;
   tgAcDesistiu = true;
+  try { tgTempoDescartar('busca'); } catch (e) {}
   if (!tgOv) { return; }
   estava = tgOv.aberto;
   if (estava) { tgHistFechar('busca'); }
@@ -5423,6 +5487,7 @@ function tgOvFechar(peloVoltar) {
   var nav, fechar;
   if (!tgOv || !tgOv.aberto) { return; }
   tgOv.aberto = false;
+  try { tgTempoFim('busca', peloVoltar ? 'voltar' : 'fechou'); } catch (e) {}
   if (!peloVoltar) { tgHistFechar('busca'); }
   tgOv.raiz.classList.add('tg-busca-oculto');
   tgOv.raiz.classList.remove('tg-busca-aberto');
@@ -5458,14 +5523,20 @@ function ligarAutocomplete() {
   function primeira() { if (!tocou) { tocou = true; obterCatalogo(); } }
   // v12 (Danilo, 24/11): o overlay abre NO TOQUE, sem esperar o catalogo (antes, no 4G, a busca nativa ficava segundos na tela). O que depende do
   // catalogo (vitrine, pecas) chega depois, com esqueleto. Sem catalogo (falha ou tempo esgotado), o overlay sai e a busca nativa assume, com o foco no campo dela.
+  // 29/11: se o catalogo ainda nao chegou, espera no maximo TG_CAT_ESPERA_MS a partir do toque (com esqueleto) e so entao entrega a nativa
   function abrir(nativo) {
+    var feito = false, tm;
     if (tgAcDesistiu) { return; }
     tgPend(true);
+    tgCatEsperando = true;
     try { tgOvAbrir(nativo.value, nativo); } catch (e) {}
+    function desistir(motivo) { if (feito) { return; } feito = true; clearTimeout(tm); tgPend(false); tgBuscaOff(motivo); tgOvDesistir(nativo); tgAbrirNativa(); }
+    tm = setTimeout(function () { desistir('cat_espera'); }, TG_CAT_ESPERA_MS);
     obterCatalogo().then(function (cat) {
-      tgPend(false);
-      if (!cat) { tgOvDesistir(nativo); tgAbrirNativa(); }
-    })['catch'](function () { tgPend(false); tgOvDesistir(nativo); tgAbrirNativa(); });
+      if (feito) { return; }
+      if (!cat) { desistir(); return; }
+      feito = true; clearTimeout(tm); tgPend(false);
+    })['catch'](function () { desistir(); });
   }
   function ligar(nativo) {
     nativo.addEventListener('focus', function () {
@@ -5487,7 +5558,8 @@ function ligarAutocomplete() {
   // v15: aquece catalogo, Novidades e Conjuntos logo depois da pagina carregar (quando o aparelho estiver ocioso), para a vitrine abrir no toque
   try {
     (function () {
-      function aquecer() { tocou = true; tgTapeteAquecer(); try { obterCatalogo().then(function (c) { if (!c) { tgLupaTirar(); } }, function () { tgLupaTirar(); }); } catch (e) {} }
+      // 29/11: a falha do download em segundo plano NAO tira mais a lupa da busca nova; no toque o catalogo e pedido de novo (abrir)
+      function aquecer() { tocou = true; tgTapeteAquecer(); }
       function ja() { var ric = window.requestIdleCallback; if (typeof ric === 'function') { ric(aquecer, { timeout: 2500 }); } else { setTimeout(aquecer, 1200); } }
       // 26/11: nao espera o "load" da pagina (os scripts de terceiros o atrasam em varios segundos): comeca 300 ms depois de o injetor subir
       setTimeout(aquecer, 300);
@@ -6897,8 +6969,10 @@ function ligarResgate() {
     var n;
     try { if (!jaMontado() && !document.getElementById('tg-busca-curada')) { n = document.querySelector('.js-product-table'); if (n) { n.classList.remove('tg-busca-nativo-oculto'); } } } catch (e) {}
   }
+  // 29/11: se a nativa voltou pela espera de 7 s, a nossa nao monta mais por cima quando o catalogo chegar atrasado (o download agora espera ate 15 s)
+  var devolvida = false;
   if (resultados) {
-    try { if (document.querySelector('.js-product-table')) { document.querySelector('.js-product-table').classList.add('tg-busca-nativo-oculto'); setTimeout(function () { devolverNativa(); tgPend(false); }, 7000); } } catch (e) {}
+    try { if (document.querySelector('.js-product-table')) { document.querySelector('.js-product-table').classList.add('tg-busca-nativo-oculto'); setTimeout(function () { if (!jaMontado()) { devolvida = true; } devolverNativa(); tgPend(false); }, 7000); } } catch (e) {}
   }
   function seguir(cat, esg) {
     var res;
@@ -6925,7 +6999,7 @@ function ligarResgate() {
   }
   obterCatalogo().then(function (cat) {
     var res;
-    if (!cat) { return; }
+    if (!cat || devolvida) { return; }
     if (curada) {
       if (document.getElementById('tg-busca-curada')) { return; }
       res = runSearch(q, cat, TG_CURADA_PAGINA_LIMITE);
@@ -8435,6 +8509,7 @@ function tgQvFechar(motivo) {
   if (!S) { return; }
   tgQvAtivo = null;
   S.fechado = true;
+  try { tgTempoFim('modal', motivo || 'fechou'); } catch (e) {}
   try { document.removeEventListener('keydown', S.teclas, true); } catch (e) {}
   try { tgQvLimpar(S); } catch (e) {}
   // trocar de modal (ou falha) tira na hora; os demais motivos saem animados (deslizando no celular, fade + escala no desktop)
@@ -8513,6 +8588,7 @@ function tgQuickViewAbrir(item, opcoes) {
     tgQvPor(raiz);
     try { painel.focus({ preventScroll: true }); } catch (e) {}
     tgQvEmitir(S, 'tg_qv_abrir', { position: S.irmaos.indexOf(item), results_count: S.irmaos.length });
+    try { tgTempoInicio('modal'); } catch (e) {}
     tgQvPintar(S);
     tgQvCarregar(S);
   } catch (e) {
@@ -8928,6 +9004,7 @@ function tgQuickViewConjunto(conj, opcoes) {
     tgQvPor(raiz);
     try { painel.focus({ preventScroll: true }); } catch (e) {}
     tgQvEmitir(S, 'tg_qv_abrir', { position: 0, results_count: 2, reason: 'conjunto' });
+    try { tgTempoInicio('modal'); } catch (e) {}
     S.partes.forEach(function (x) {
       tgQvConjPintarParte(S, x);
       tgVariantesDoProduto(x.item).then(function (d) {
@@ -9771,6 +9848,7 @@ function tgOvAbrir(valor, nativo) {
   if (nativo) { tgOv.nativo = nativo; }
   ja = tgOv.aberto;
   tgOv.aberto = true;
+  if (!ja) { try { tgTempoInicio('busca'); } catch (e) {} }
   tgOv.raiz.classList.remove('tg-busca-oculto');
   tgOv.raiz.classList.add('tg-busca-aberto');
   document.documentElement.classList.add('tg-busca-trava');
@@ -9783,6 +9861,7 @@ function tgOvAbrir(valor, nativo) {
 function tgOvDesistir(nativo) {
   var st, estava;
   tgAcDesistiu = true;
+  try { tgTempoDescartar('busca'); } catch (e) {}
   if (!tgOv) { return; }
   estava = tgOv.aberto;
   // sem rastro (falha fechada): o overlay sai do DOM e, se nada mais da busca nova esta na pagina, os estilos tambem
@@ -9798,6 +9877,7 @@ function tgOvFechar() {
   var nav, fechar;
   if (!tgOv || !tgOv.aberto) { return; }
   tgOv.aberto = false;
+  try { tgTempoFim('busca', 'fechou'); } catch (e) {}
   tgOv.raiz.classList.add('tg-busca-oculto');
   tgOv.raiz.classList.remove('tg-busca-aberto');
   document.documentElement.classList.remove('tg-busca-trava');
@@ -9829,14 +9909,20 @@ function ligarAutocomplete() {
   function primeira() { if (!tocou) { tocou = true; obterCatalogo(); } }
   // v12 (Danilo, 24/11): o overlay abre NO TOQUE, sem esperar o catalogo (antes, no 4G, a busca nativa ficava segundos na tela). O que depende do
   // catalogo (vitrine, pecas) chega depois, com esqueleto. Sem catalogo (falha ou tempo esgotado), o overlay sai e a busca nativa assume, com o foco no campo dela.
+  // 29/11: se o catalogo ainda nao chegou, espera no maximo TG_CAT_ESPERA_MS a partir do clique (com esqueleto) e so entao entrega a nativa
   function abrir(nativo) {
+    var feito = false, tm;
     if (tgAcDesistiu) { return; }
     tgPend(true);
+    tgCatEsperando = true;
     try { tgOvAbrir(nativo.value, nativo); } catch (e) {}
+    function desistir(motivo) { if (feito) { return; } feito = true; clearTimeout(tm); tgPend(false); tgBuscaOff(motivo); tgOvDesistir(nativo); tgAbrirNativa(); }
+    tm = setTimeout(function () { desistir('cat_espera'); }, TG_CAT_ESPERA_MS);
     obterCatalogo().then(function (cat) {
-      tgPend(false);
-      if (!cat) { tgOvDesistir(nativo); tgAbrirNativa(); }
-    })['catch'](function () { tgPend(false); tgOvDesistir(nativo); tgAbrirNativa(); });
+      if (feito) { return; }
+      if (!cat) { desistir(); return; }
+      feito = true; clearTimeout(tm); tgPend(false);
+    })['catch'](function () { desistir(); });
   }
   function ligar(nativo) {
     nativo.addEventListener('focus', function () {
@@ -11336,8 +11422,10 @@ function ligarResgate() {
     var n;
     try { if (!jaMontado() && !document.getElementById('tg-busca-curada')) { n = document.querySelector('.js-product-table'); if (n) { n.classList.remove('tg-busca-nativo-oculto'); } } } catch (e) {}
   }
+  // 29/11: se a nativa voltou pela espera de 7 s, a nossa nao monta mais por cima quando o catalogo chegar atrasado (o download agora espera ate 15 s)
+  var devolvida = false;
   if (resultados) {
-    try { if (document.querySelector('.js-product-table')) { document.querySelector('.js-product-table').classList.add('tg-busca-nativo-oculto'); setTimeout(function () { devolverNativa(); tgPend(false); }, 7000); } } catch (e) {}
+    try { if (document.querySelector('.js-product-table')) { document.querySelector('.js-product-table').classList.add('tg-busca-nativo-oculto'); setTimeout(function () { if (!jaMontado()) { devolvida = true; } devolverNativa(); tgPend(false); }, 7000); } } catch (e) {}
   }
   function seguir(cat, esg) {
     var res;
@@ -11364,7 +11452,7 @@ function ligarResgate() {
   }
   obterCatalogo().then(function (cat) {
     var res;
-    if (!cat) { return; }
+    if (!cat || devolvida) { return; }
     if (curada) {
       if (document.getElementById('tg-busca-curada')) { return; }
       res = runSearch(q, cat, TG_CURADA_PAGINA_LIMITE);
@@ -11416,15 +11504,45 @@ function ctxValido(c) {
     (c.grupo == null || c.grupo === 'novo');
 }
 
-// Catalogo: uma tentativa por pagina, so quando alguem precisa. Falha fechada: devolve null e avisa a medicao uma vez.
+// Catalogo (29/11): a copia guardada no aparelho (ate 48 h) responde na hora e a rede renova a copia em segundo plano para a proxima pagina.
+// Sem copia, espera a rede (TG_CAT_FUNDO_MS). Se a rede falhar, a proxima chamada tenta de novo (no maximo 2 tentativas por pagina).
+// O aviso tg_busca_off so sai quando alguem estava esperando a busca (tocou na lupa ou esta na pagina de resultados) e a pagina nao esta
+// sendo trocada: antes, cada falha em segundo plano (inclusive o download cortado pela troca de pagina) contava como busca desligada.
+var tgCatTentativas = 0;
+var tgCatMotivo = null;
+var tgCatEsperando = false;
+var tgCatSaindo = false;
+var tgOffEmitido = false;
+try { window.addEventListener('pagehide', function () { tgCatSaindo = true; }); } catch (e) {}
+function tgBuscaOff(motivo) {
+  if (tgOffEmitido || tgCatSaindo) { return; }
+  tgOffEmitido = true;
+  emitir('tg_busca_off', { reason: motivo || tgCatMotivo || 'cat_rede', engine_mode: tgCtx.modo, engine_version: tgCtx.versao });
+}
+function tgCatLocal() { try { return window.localStorage; } catch (e) { return null; } }
 function obterCatalogo() {
+  var st, guardado, rede;
   if (!tgCatPromessa) {
-    tgCatPromessa = carregarCatalogo(tgCtx.catalogo).then(function (r) {
-      if (r.itens) { return r.itens; }
+    st = tgCatLocal();
+    guardado = st && tgCatTentativas === 0 ? tgCatGuardadoLer(st, tgCtx.catalogo, Date.now()) : null;
+    tgCatTentativas++;
+    rede = carregarCatalogo(tgCtx.catalogo, TG_CAT_FUNDO_MS).then(function (r) {
+      if (r.itens) { if (st) { tgCatGuardadoGravar(st, tgCtx.catalogo, r.bruto, Date.now()); } return r.itens; }
+      tgCatMotivo = r.motivo;
       dbg('catalogo indisponivel', r.motivo);
-      emitir('tg_busca_off', { reason: r.motivo, engine_mode: tgCtx.modo, engine_version: tgCtx.versao });
       return null;
     })['catch'](function () { return null; });
+    if (guardado) {
+      tgCatPromessa = Promise.resolve(guardado);
+    } else {
+      tgCatPromessa = rede.then(function (itens) {
+        if (!itens) {
+          if (tgCatTentativas < 2) { tgCatPromessa = null; }
+          if (tgCatEsperando || /^\/search/.test(window.location.pathname)) { tgBuscaOff(); }
+        }
+        return itens;
+      });
+    }
   }
   return tgCatPromessa;
 }
@@ -11466,6 +11584,7 @@ function iniciarBusca() {
     r = f.resgate !== false;
     emitir('tg_busca_ativa', { engine_version: tgCtx.versao, engine_mode: tgCtx.modo, page_type: /^\/search/.test(window.location.pathname) ? 'search' : 'outra' });
     clarityFila(['set', 'tg_busca', tgCtx.modo]);
+    try { tgUsouLembrar(); } catch (e) {}
     if (!a && !r) { return; }
     if (a) { try { frente.ligarAutocomplete(); } catch (e) { dbg('autocomplete', e); } }
     if (r) { try { frente.ligarResgate(); } catch (e) { dbg('resgate', e); } }

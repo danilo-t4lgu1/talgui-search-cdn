@@ -124,11 +124,10 @@ var TG_TAM_NUMERO = /^(3[2-9]|4[0-9]|50)$/;
 // Palavras que anunciam um tamanho ("tam g", "tamanho 40", "numero 42", "n 42").
 var TG_TAM_PALAVRAS = ['tam', 'tamanho', 'tamanhos', 'numero', 'num', 'n'];
 
-// Equivalência letra <-> número de tamanho. VAZIA DE PROPÓSITO: a equivalência oficial da Talgui (ex.: o que é "M" em número) ainda será confirmada
-// pelo Danilo. Enquanto estiver vazia, "G" acha só quem tem o tamanho "G" e "42" só quem tem o "42".
-// Formato: a letra (maiúscula) aponta para os números equivalentes, e o motor vale nos dois sentidos (quem pede 38 também aceita o que a tabela
-// ligar a ele). Exemplo, só ilustrativo e NÃO confirmado:  { 'PP': ['34', '36'], 'P': ['38'], 'M': ['40'], 'G': ['42'], 'GG': ['44'] }
-var TG_TAMANHO_EQUIVALENTE = {};
+// Equivalência letra <-> número de tamanho. Oficial da Talgui (Danilo, 30/11): XPP=34 PP=36 P=38 M=40 G=42 GG=44 (a mesma de TG_TAMANHO_GRUPOS).
+// Vale nos dois sentidos ("vestido M" aceita também o 40; "vestido 40" aceita também o M), mas a busca SEMPRE começa pelo tamanho que a cliente
+// digitou: primeiro as peças com o tamanho pedido, depois as que só têm o equivalente (tgOrdemTamanhoPedido).
+var TG_TAMANHO_EQUIVALENTE = { 'XPP': ['34'], 'PP': ['36'], 'P': ['38'], 'M': ['40'], 'G': ['42'], 'GG': ['44'] };
 
 // Catálogo de sinônimos de categoria. A busca de uma palavra da esquerda também casa com as peças da categoria da direita (nome da categoria
 // normalizado), com a mesma força de um acerto de categoria. Não substitui o nome da peça: se o nome tiver a palavra, vale a pontuação de sempre.
@@ -294,6 +293,24 @@ function tgTemTamanho(item, set) {
   if (!tgDisponivel(item)) return false;
   for (i = 0; i < item.sz.length; i++) { if (set[String(item.sz[i]).toUpperCase()]) return true; }
   return false;
+}
+
+// Só os tamanhos que a cliente digitou (sem a equivalência), para ordenar: { 'M': true }.
+function tgTamanhosExatos(pedidos) {
+  var set = {}, i;
+  for (i = 0; i < pedidos.length; i++) set[String(pedidos[i]).toUpperCase()] = true;
+  return set;
+}
+
+// Danilo, 30/11: a busca começa pelo tamanho digitado. Divide a lista (já filtrada pelos aceitos) em quem tem o tamanho pedido e quem só tem o
+// equivalente, mantendo a ordem de cada parte. "pegar" tira a peça do elemento (lista de { item } na busca comum).
+function tgOrdemTamanhoPedido(lista, exatos, pegar) {
+  var sim = [], nao = [], i, it;
+  for (i = 0; i < lista.length; i++) {
+    it = pegar ? pegar(lista[i]) : lista[i];
+    (tgTemTamanho(it, exatos) ? sim : nao).push(lista[i]);
+  }
+  return sim.concat(nao);
 }
 
 // Texto da busca sem o(s) tamanho(s), com as palavras como a cliente digitou quando dá (cada palavra digitada = um token).
@@ -666,7 +683,7 @@ function tgBlocoCasa(it, nm, cor, regra) {
 }
 
 // Todos os blocos de uma busca curada, completos e ordenados: [{ id, titulo, itens, comTag }]. "aceitos" (opcional) = tamanhos pedidos.
-function tgMontarBlocos(busca, catalogo, prep, aceitos) {
+function tgMontarBlocos(busca, catalogo, prep, aceitos, exatos) {
   var norm = tgNormCurada(catalogo, prep), usados = new Set(), out = [], b, i, it, r, lista, k, regra;
   for (b = 0; b < busca.blocos.length; b++) {
     regra = busca.blocos[b].regra || {};
@@ -677,9 +694,10 @@ function tgMontarBlocos(busca, catalogo, prep, aceitos) {
       if (aceitos && !tgTemTamanho(it, aceitos)) continue;
       r = tgBlocoCasa(it, norm.get(it), prep.cores.get(it), regra);
       if (r < 0) continue;
-      lista.push({ item: it, tag: r, tam: it.sz.length, pos: i });
+      lista.push({ item: it, tag: r, tam: it.sz.length, pos: i, ex: aceitos && exatos && tgTemTamanho(it, exatos) ? 1 : 0 });
     }
-    lista.sort(function (x, y) { return (y.tag - x.tag) || (y.tam - x.tam) || (x.pos - y.pos); });
+    // 30/11: com tamanho na busca, dentro do bloco o tamanho digitado vem antes do equivalente
+    lista.sort(function (x, y) { return (y.ex - x.ex) || (y.tag - x.tag) || (y.tam - x.tam) || (x.pos - y.pos); });
     for (k = 0; k < lista.length; k++) usados.add(lista[k].item);
     out.push({
       id: busca.blocos[b].id, titulo: busca.blocos[b].titulo,
@@ -703,8 +721,8 @@ function tgRepartir(tamanhos, limite) {
 }
 
 // Resultado da busca curada ou null (nenhum bloco com peca). Com "aceitos" tenta so as pecas com o tamanho; se nenhuma, volta ao conjunto sem filtro.
-function tgBuscaCurada(busca, catalogo, prep, limite, aceitos) {
-  var blocos = tgMontarBlocos(busca, catalogo, prep, aceitos), aplicado = !!aceitos, ativos, take, total = 0, flat = [], i;
+function tgBuscaCurada(busca, catalogo, prep, limite, aceitos, exatos) {
+  var blocos = tgMontarBlocos(busca, catalogo, prep, aceitos, exatos), aplicado = !!aceitos, ativos, take, total = 0, flat = [], i;
   ativos = blocos.filter(function (b) { return b.itens.length > 0; });
   if (aceitos && !ativos.length) {
     aplicado = false;
@@ -1373,7 +1391,7 @@ function tgBuscaIntencao(query, qTokens, catalog, prep, limit, tam, aceitos, tex
   }
   if (tam) {
     comTam = lista.filter(function (it) { return tgTemTamanho(it, aceitos); });
-    if (comTam.length) lista = comTam;
+    if (comTam.length) lista = tgOrdemTamanhoPedido(comTam, tgTamanhosExatos(tam.tamanhos));
     tamanho = { pedido: tam.tamanhos, aplicado: comTam.length > 0, texto: textoSemTam, rotulo: tam.tamanhos.join(' ou '), aceitos: Object.keys(aceitos) };
   }
   top = lista.slice(0, limit);
@@ -1433,7 +1451,7 @@ function tgBuscaBase(query, catalog, limit, esgotados) {
   // Busca curada (wedding, casamento...): blocos com titulo no lugar da ordenacao convencional. Se nenhum bloco tem peca, segue o caminho normal.
   if (qTokens.length) {
     const busca = tgCuradaDaConsulta(qTokens);
-    const cur = busca ? tgBuscaCurada(busca, catalog, prep, limit, aceitos) : null;
+    const cur = busca ? tgBuscaCurada(busca, catalog, prep, limit, aceitos, tam ? tgTamanhosExatos(tam.tamanhos) : null) : null;
     if (cur) {
       const tamCur = tam ? { pedido: tam.tamanhos, aplicado: cur.aplicado, texto: textoSemTam, rotulo: tam.tamanhos.join(' ou '), aceitos: Object.keys(aceitos) } : null;
       const ofertasCur = cur.aplicado ? tgOfertasDoTamanho(catalog, prep, aceitos) : prep.ofertas;
@@ -1482,7 +1500,13 @@ function tgBuscaBase(query, catalog, limit, esgotados) {
   if (tam) {
     const comTam = scored.filter(function (s) { return tgTemTamanho(s.item, aceitos); });
     const aplicado = comTam.length > 0;
-    if (aplicado) scored = comTam;
+    // 30/11: o acerto forte ("vestido azul" inteiro, "calça" de verdade) continua na frente do parecido; dentro de cada força, o tamanho digitado
+    // antes do equivalente. Assim o equivalente nunca empurra para cima uma peça que a cliente não pesquisou.
+    if (aplicado) {
+      const exatos = tgTamanhosExatos(tam.tamanhos), pegar = function (s) { return s.item; };
+      scored = tgOrdemTamanhoPedido(comTam.filter(function (s) { return s.fo; }), exatos, pegar)
+        .concat(tgOrdemTamanhoPedido(comTam.filter(function (s) { return !s.fo; }), exatos, pegar));
+    }
     else if (!qTokens.length) scored = [];
     // aceitos: os tamanhos que valem como o pedido (com a tabela de equivalencia), para o injetor destacar a pilula
     tamanho = { pedido: tam.tamanhos, aplicado: aplicado, texto: textoSemTam, rotulo: tam.tamanhos.join(' ou '), aceitos: Object.keys(aceitos) };
@@ -5394,7 +5418,7 @@ function tgOvMontar() {
   var raiz, painel, form, voltar, campo, limpar, enviar, corpo, caixa, status, espera = null;
   injetarEstilos();
   campo = el('input', { type: 'search', 'class': 'tg-busca-ov-campo', 'aria-label': 'Buscar peças' });
-  tgAttr(campo, { name: 'q', placeholder: 'Busque pelo nome, tipo ou cor', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'search', inputmode: 'search', maxlength: '200' });
+  tgAttr(campo, { name: 'q', placeholder: 'Busque pelo nome, tipo ou cor', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'search', inputmode: 'search', maxlength: '200' });
   voltar = el('button', { type: 'button', 'class': 'tg-busca-ov-btn tg-busca-ov-voltar', 'aria-label': 'Fechar a busca' }, [el('span', { 'class': 'tg-busca-ico-voltar', 'aria-hidden': 'true' })]);
   limpar = el('button', { type: 'button', 'class': 'tg-busca-ov-btn tg-busca-ov-limpar tg-busca-oculto', 'aria-label': 'Limpar o campo' }, ['×']);
   enviar = el('button', { type: 'submit', 'class': 'tg-busca-ov-btn tg-busca-ov-enviar', 'aria-label': 'Buscar' }, [el('span', { 'class': 'tg-busca-ico-lupa', 'aria-hidden': 'true' })]);
@@ -5874,7 +5898,7 @@ function tgRgMontarEsgotado(q, res) {
 // Formulario para editar a busca (GET normal para a busca da loja; o termo da URL entra so como valor do campo).
 function tgRgForm(q) {
   var campo = el('input', { type: 'search', 'class': 'tg-busca-zero-campo', 'aria-label': 'Buscar peças' }), form;
-  tgAttr(campo, { name: 'q', value: q, placeholder: 'Buscar outra peça', autocomplete: 'off', maxlength: '200' });
+  tgAttr(campo, { name: 'q', value: q, placeholder: 'Buscar outra peça', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false', maxlength: '200' });
   form = el('form', { 'class': 'tg-busca-zero-form', role: 'search' }, [campo, el('button', { type: 'submit', 'class': 'tg-busca-zero-ok' }, ['Buscar'])]);
   tgAttr(form, { action: '/search/', method: 'get' });
   campo.addEventListener('focus', function () { try { if (typeof tgOvAbrir === 'function') { campo.blur(); tgOvAbrir(campo.value); } } catch (e) {} });

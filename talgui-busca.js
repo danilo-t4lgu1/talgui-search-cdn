@@ -1635,8 +1635,50 @@ function tgAlternativasSinonimos(normQ) {
   return out;
 }
 
-// runSearch com aneis de sinonimos. Sem palavra de anel na consulta (ou com esgotado nominal/busca curada) devolve exatamente o resultado base.
+// Palavra solta (30/11, corretor do teclado: "vestido preto xpp" virou "vestido preto zoo"). So palavras de ate 3 letras (o tamanho das trocas
+// do corretor: zoo, coo, app) que nao existem em nenhum nome do catalogo, nem como comeco de palavra, e que nao sao tamanho, palavra de tamanho,
+// sinonimo ou categoria. Palavra maior nunca e ignorada ("vestido longo vermelho" continua pedindo longo).
+function tgPalavraSolta(tok, prep) {
+  var a;
+  if (!tok || TG_TAM_LETRAS.indexOf(tok) >= 0 || TG_TAM_NUMERO.test(tok) || TG_TAM_PALAVRAS.indexOf(tok) >= 0) return false;
+  if (Object.prototype.hasOwnProperty.call(TG_CATEGORIA_SINONIMOS, tok)) return false;
+  for (a = 0; a < TG_ANEIS_SINONIMOS.length; a++) { if (TG_ANEIS_SINONIMOS[a].join(' ').split(' ').indexOf(tok) >= 0) return false; }
+  if (tgPalavraDoCatalogo(tok, prep)) return false;
+  return tok.length <= 3;
+}
+
+// Segunda protecao contra o corretor: quando NENHUMA peca casa com a busca inteira (fortesTotal 0) e ha palavra solta, a busca roda de novo sem
+// ela. So vale se sobrar outra palavra e se a busca sem ela achar acerto de verdade. O resultado diz o que foi ignorado, para a tela avisar.
+function tgSemPalavrasSoltas(query, res, catalog) {
+  var toks = normalizeText(query).split(' ').filter(Boolean), prep, soltas = [], resto = [], i;
+  if (!res || res.fortesTotal !== 0 || res.esgotado || res.curada || res.intencao || toks.length < 2) return null;
+  prep = tgPreparar(catalog);
+  for (i = 0; i < toks.length; i++) { if (tgPalavraSolta(toks[i], prep)) soltas.push(toks[i]); else resto.push(toks[i]); }
+  if (!soltas.length || !resto.length) return null;
+  // o que sobra tem de ser palavra de verdade do catalogo (ou tamanho): "vestido preto" sim; "emoji" (que so casaria por aproximacao) nao
+  for (i = 0; i < resto.length; i++) {
+    if (TG_TAM_LETRAS.indexOf(resto[i]) >= 0 || TG_TAM_NUMERO.test(resto[i]) || TG_TAM_PALAVRAS.indexOf(resto[i]) >= 0) continue;
+    if (!tgPalavraDoCatalogo(resto[i], prep)) return null;
+  }
+  return { consulta: resto.join(' '), soltas: soltas };
+}
+
 function runSearch(query, catalog, limit, esgotados) {
+  var res = tgRunSearchAneis(query, catalog, limit, esgotados), s, r2;
+  try {
+    s = tgSemPalavrasSoltas(query, res, catalog);
+    if (!s) return res;
+    r2 = tgRunSearchAneis(s.consulta, catalog, limit, esgotados);
+    if (!r2 || !(r2.fortesTotal > 0) || r2.esgotado) return res;
+    r2.query = query;
+    r2.ignoradas = s.soltas;
+    r2.consultaUsada = s.consulta;
+    return r2;
+  } catch (e) { return res; }
+}
+
+// runSearch com aneis de sinonimos. Sem palavra de anel na consulta (ou com esgotado nominal/busca curada) devolve exatamente o resultado base.
+function tgRunSearchAneis(query, catalog, limit, esgotados) {
   var base = tgBuscaBase(query, catalog, limit, esgotados), lim = limit || 6, normQ = normalizeText(query), alts, i, j, r, it, nome, exatos = [], sinon = [], resto = [], vistos = {}, selos, prep, final, digitada, noBase;
   if (!normQ || normQ.length < 2 || base.esgotado || base.curada || base.intencao) return base;
   alts = tgAlternativasSinonimos(normQ);
@@ -4934,6 +4976,12 @@ function tgAcAviso(t) {
   return el('div', { 'class': 'tg-busca-banner' }, ['Não temos ', el('strong', null, [texto || 'peças']), ' no tamanho ', el('strong', null, [t.rotulo]), ' em estoque agora. Mostrando as opções de outros tamanhos.']);
 }
 
+// Palavra ignorada (30/11, corretor do teclado): "vestido preto zoo" mostra vestido preto e diz o que ficou de fora. So texto.
+function tgAvisoIgnoradas(res) {
+  var fora = (res.ignoradas || []).map(function (p) { return '“' + String(p).slice(0, 30) + '”'; }).join(', ');
+  return el('div', { 'class': 'tg-busca-banner tg-busca-ignorou', role: 'status' }, ['Não encontramos ', fora, '. Mostrando resultados para ', el('strong', null, [String(res.consultaUsada || '').slice(0, 60)]), '.']);
+}
+
 // Titulo de um bloco da busca curada ("Para as Noivas" + quantas pecas ha). So texto.
 function tgBlocoTitulo(titulo, total, tag) {
   return el(tag || 'div', { 'class': 'tg-busca-bloco-titulo' }, [el('span', null, [titulo])]);
@@ -5024,6 +5072,7 @@ function tgAcPintar(pegarCaixa, input, consulta, res) {
   porNome = !!res.suggestedTerm && !res.curada;
   termosBloco = res.termos && res.termos.length && !res.curada ? tgAcTermosBloco(porNome ? res.termos.slice(0, 2) : res.termos, consulta, input, pegarCaixa) : null;
   if (termosBloco && !porNome) { caixa.appendChild(termosBloco); }
+  if (res.ignoradas && res.ignoradas.length && res.consultaUsada) { caixa.appendChild(tgAvisoIgnoradas(res)); }
   if (res.tamanho) { caixa.appendChild(tgAcAviso(res.tamanho)); }
   // so avisa quando a grafia foi corrigida de verdade, com o nome do modelo (sem a cor): nao prende a busca numa cor so.
   // O "Buscando por: Vestidos" do grupo saiu: repetia o que esta no campo.
@@ -6498,6 +6547,7 @@ function tgPgMontar(q, cat, res) {
   var ordCab = el('p', { 'class': 'tg-busca-ord-cab tg-busca-oculto', role: 'status' });
   var contador = el('p', { 'class': 'tg-busca-contador', role: 'status', 'aria-live': 'polite' }); // QA 5.1 (25/11)
   var fortesIds = tgPgFortes(itens, res);
+  var tamDigitado = null, idsDaBusca = [];
   vazio = el('div', { 'class': 'tg-busca-vazio tg-busca-oculto', role: 'status' });
 
   // lista-base: a da busca da URL, ou a do chip de categoria/ocasiao escolhido
@@ -6548,7 +6598,17 @@ function tgPgMontar(q, cat, res) {
     return tgPgOpcoesTamanho().map(function (o) { return { valor: o.valor, rotulo: o.rotulo, desligado: !tgPgFiltrar(base, [o.valor], []).length }; });
   }
   // Novidades (filtro exclusivo, so combina com Tamanho e Cor): na ordem da categoria Novidades
-  function lista() { return tgPgOrdenar(tgPgFiltrar(soNovidades(baseItens()), est.tamanhos, est.cores), est.novidades ? 'lancamentos' : est.ordem, est.handles); }
+  function lista() { return tamDigitadoPrimeiro(tgPgOrdenar(tgPgFiltrar(soNovidades(baseItens()), est.tamanhos, est.cores), est.novidades ? 'lancamentos' : est.ordem, est.handles)); }
+  // 30/11 (Danilo): "vestido m" vira o filtro M / 40, mas a lista comeca pelo M digitado; o 40 vem depois. So na ordem Relevancia, com o filtro
+  // de tamanho ainda igual ao da busca e sem chip: os acertos de verdade continuam na frente das parecidas.
+  function tamDigitadoPrimeiro(l) {
+    var ex, f = [], o = [], j;
+    if (!tamDigitado || est.ordem !== 'relevancia' || est.novidades || est.base || est.grupo || est.chip || est.tamanhos.join(',') !== idsDaBusca.join(',')) { return l; }
+    if (typeof tgOrdemTamanhoPedido !== 'function' || typeof tgTamanhosExatos !== 'function') { return l; }
+    ex = tgTamanhosExatos(tamDigitado);
+    for (j = 0; j < l.length; j++) { (fortesIds && !fortesIds[l[j].id] ? o : f).push(l[j]); }
+    return tgOrdemTamanhoPedido(f, ex).concat(tgOrdemTamanhoPedido(o, ex));
+  }
   // Novidades sem grupo (Danilo, 24/11): 2 Vestidos, 2 Blusas e 2 Calcas, uma secao por grupo, e o botao Ver Novidades
   function secoesNov(l) {
     var out = [], gs = ['vestidos', 'blusas', 'calcas'], j, its;
@@ -6594,7 +6654,7 @@ function tgPgMontar(q, cat, res) {
       ocas = typeof TG_CHIPS_OCASIAO !== 'undefined' && Array.isArray(TG_CHIPS_OCASIAO) ? TG_CHIPS_OCASIAO : [];
       for (j = 0; j < ocas.length; j++) { if (ocas[j] && ocas[j].consulta === est.base) { rot = ocas[j].rotulo; } }
     } else if (res.intencao && res.intencao.aplicado !== false && res.intencao.titulo) { rot = res.intencao.titulo; // QA 1.5 (25/11)
-    } else if (grupoQ && normalizeText(q).split(' ').length === 1) { rot = TG_GRUPOS[grupoQ].rotulo; } else { rot = tituloCaso(q); }
+    } else if (grupoQ && normalizeText(q).split(' ').length === 1) { rot = TG_GRUPOS[grupoQ].rotulo; } else { rot = tituloCaso(res.ignoradas && res.consultaUsada ? res.consultaUsada : q); }
     // titulo da ordenacao (Danilo, 24/11): "Lançamentos em Vestidos", "Melhores Ofertas em Vestidos"; Novidades: "Novidades em Vestidos"
     // v15 (Danilo, 25/11): no topo o titulo fica so "Você está buscando por"; a ordenacao (e Novidades) aparece junto dos cards, antes do 1o
     pre = '';
@@ -6896,10 +6956,12 @@ function tgPgMontar(q, cat, res) {
         if (!semTam.length) { return; }
         fortesIds = tgPgFortes(semTam, runSearch(res.tamanho.texto, cat, TG_PG_LIMITE));
         itens = semTam; mapa = tgGruposCores(itens); est.atual = itens; est.tamanhos = ids;
+        tamDigitado = pedidos; idsDaBusca = ids.slice();
       })();
     }
   } catch (e) {}
-  if (res.tamanho) { aviso = tgAcAviso(res.tamanho); }
+  if (res.ignoradas && res.ignoradas.length && res.consultaUsada) { aviso = tgAvisoIgnoradas(res); }
+  else if (res.tamanho) { aviso = tgAcAviso(res.tamanho); }
   else if (!grupoQ && !tgPgCasaNome(q, itens.slice(0, 6))) { aviso = el('div', { 'class': 'tg-busca-aviso-nome', role: 'status' }, ['Não encontramos “' + String(q).trim().slice(0, 60) + '”. Veja peças com nome parecido:']); }
   var precisaNov = urlLer();
   // chips acima da barra (Danilo, 24/11): ficam a vista, com respiro, e a barra (Ordenar, Tamanho, Cor, grade) gruda no topo ao rolar
@@ -9340,6 +9402,13 @@ function tgAcAviso(t) {
   return el('div', { 'class': 'tg-busca-banner' }, ['Não temos ', el('strong', null, [texto || 'peças']), ' no tamanho ', el('strong', null, [t.rotulo]), ' em estoque agora. Mostrando as opções de outros tamanhos.']);
 }
 
+// Palavra ignorada (30/11, corretor do teclado; mesmo motor do celular): 'vestido preto zoo' mostra vestido preto e diz o que ficou de fora. So texto.
+// O 2o argumento escolhe a classe: no overlay o banner do painel; na pagina, o aviso centrado do desktop.
+function tgAvisoIgnoradas(res, classe) {
+  var fora = (res.ignoradas || []).map(function (p) { return '“' + String(p).slice(0, 30) + '”'; }).join(', ');
+  return el('div', { 'class': classe || 'tg-busca-banner tg-busca-ignorou', role: 'status' }, ['Não encontramos ', fora, '. Mostrando resultados para ', el('strong', null, [String(res.consultaUsada || '').slice(0, 60)]), '.']);
+}
+
 // Titulo de um bloco da busca curada ("Para as Noivas" + quantas pecas ha). So texto.
 function tgBlocoTitulo(titulo, total, tag) {
   return el(tag || 'div', { 'class': 'tg-busca-bloco-titulo' }, [el('span', null, [titulo])]);
@@ -9422,6 +9491,7 @@ function tgAcPintar(pegarCaixa, input, consulta, res) {
   porNome = !!res.suggestedTerm && !res.curada;
   termosBloco = res.termos && res.termos.length && !res.curada ? tgAcTermosBloco(porNome ? res.termos.slice(0, 2) : res.termos, consulta, input, pegarCaixa) : null;
   if (termosBloco && !porNome) { caixa.appendChild(termosBloco); }
+  if (res.ignoradas && res.ignoradas.length && res.consultaUsada) { caixa.appendChild(tgAvisoIgnoradas(res)); }
   if (res.tamanho) { caixa.appendChild(tgAcAviso(res.tamanho)); }
   // so avisa quando a grafia foi corrigida de verdade, com o nome do modelo (sem a cor): nao prende a busca numa cor so.
   // O "Buscando por: Vestidos" do grupo saiu: repetia o que esta no campo.
@@ -9813,7 +9883,7 @@ function tgOvMontar() {
   var raiz, painel, form, voltar, campo, limpar, enviar, corpo, caixa, status, espera = null;
   injetarEstilos();
   campo = el('input', { type: 'search', 'class': 'tg-busca-ov-campo', 'aria-label': 'Buscar peças' });
-  tgAttr(campo, { name: 'q', placeholder: 'Busque pelo nome, tipo ou cor', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'search', inputmode: 'search', maxlength: '200' });
+  tgAttr(campo, { name: 'q', placeholder: 'Busque pelo nome, tipo ou cor', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'search', inputmode: 'search', maxlength: '200' });
   // QA 4.3: o campo controla a lista (o item destacado pelas setas vai em aria-activedescendant)
   tgAttr(campo, { role: 'combobox', 'aria-autocomplete': 'list', 'aria-controls': 'tg-busca-sugestoes', 'aria-expanded': 'true' });
   voltar = el('button', { type: 'button', 'class': 'tg-busca-ov-btn tg-busca-ov-voltar', 'aria-label': 'Fechar a busca' }, [el('span', { 'class': 'tg-busca-ico-voltar', 'aria-hidden': 'true' })]);
@@ -10287,7 +10357,7 @@ function tgRgMontarEsgotado(q, res) {
 // Formulario para editar a busca (GET normal para a busca da loja; o termo da URL entra so como valor do campo).
 function tgRgForm(q) {
   var campo = el('input', { type: 'search', 'class': 'tg-busca-zero-campo', 'aria-label': 'Buscar peças' }), form;
-  tgAttr(campo, { name: 'q', value: q, placeholder: 'Buscar outra peça', autocomplete: 'off', maxlength: '200' });
+  tgAttr(campo, { name: 'q', value: q, placeholder: 'Buscar outra peça', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false', maxlength: '200' });
   form = el('form', { 'class': 'tg-busca-zero-form', role: 'search' }, [campo, el('button', { type: 'submit', 'class': 'tg-busca-zero-ok' }, ['Buscar'])]);
   tgAttr(form, { action: '/search/', method: 'get' });
   campo.addEventListener('focus', function () { try { if (typeof tgOvAbrir === 'function') { campo.blur(); tgOvAbrir(campo.value); } } catch (e) {} });
@@ -10781,7 +10851,7 @@ function tgPgMontar(q, cat, res) {
   mais = el('button', { type: 'button', 'class': 'tg-busca-mais tg-busca-oculto' }, ['Ver mais']);
   verNov = el('a', { 'class': 'tg-busca-mais tg-busca-ver-nov tg-busca-oculto', href: typeof TG_NOVIDADES_CATEGORIA === 'string' ? TG_NOVIDADES_CATEGORIA : '/novidades/' }, ['Ver Novidades']);
   voce = el('h1', { 'class': 'tg-busca-voce' });
-  var tamDaBusca = false;
+  var tamDaBusca = false, tamDigitado = null, idsDaBusca = [];
   var contador = el('p', { 'class': 'tg-busca-contador', role: 'status', 'aria-live': 'polite' }); // QA 5.1 (25/11)
   vazio = el('div', { 'class': 'tg-busca-vazio tg-busca-oculto', role: 'status' });
   // QA 5.1: acertos de verdade da busca (res.fortes do motor: as primeiras pecas da lista casam com tudo o que foi digitado; as demais sao parecidas)
@@ -10852,7 +10922,17 @@ function tgPgMontar(q, cat, res) {
     return tgPgOpcoesTamanho().map(function (o) { return { valor: o.valor, rotulo: o.rotulo, desligado: est.tamanhos.indexOf(o.valor) < 0 && !tgPgFiltrar(base, [o.valor], []).length }; });
   }
   // Novidades (filtro exclusivo, so combina com Tamanho e Cor): na ordem da categoria Novidades
-  function lista() { return tgPgOrdenar(tgPgPorPreco(tgPgFiltrar(soNovidades(baseItens()), est.tamanhos, est.cores), est.preco), est.novidades ? 'lancamentos' : est.ordem, est.handles); }
+  function lista() { return tamDigitadoPrimeiro(tgPgOrdenar(tgPgPorPreco(tgPgFiltrar(soNovidades(baseItens()), est.tamanhos, est.cores), est.preco), est.novidades ? 'lancamentos' : est.ordem, est.handles)); }
+  // 30/11 (Danilo): 'vestido m' vira o filtro M / 40, mas a lista comeca pelo M digitado; o 40 vem depois. So na ordem Relevancia, com o filtro
+  // de tamanho ainda igual ao da busca e sem chip: os acertos de verdade continuam na frente das parecidas.
+  function tamDigitadoPrimeiro(l) {
+    var ex, f = [], o = [], j;
+    if (!tamDigitado || est.ordem !== 'relevancia' || est.novidades || est.base || est.grupo || est.chip || est.tamanhos.join(',') !== idsDaBusca.join(',')) { return l; }
+    if (typeof tgOrdemTamanhoPedido !== 'function' || typeof tgTamanhosExatos !== 'function') { return l; }
+    ex = tgTamanhosExatos(tamDigitado);
+    for (j = 0; j < l.length; j++) { (fortes && fortes[l[j].id] !== true ? o : f).push(l[j]); }
+    return tgOrdemTamanhoPedido(f, ex).concat(tgOrdemTamanhoPedido(o, ex));
+  }
   // faixa de preco possivel para o que a cliente ja escolheu (sem contar o proprio preco)
   function faixa() { return tgPgFaixaPreco(tgPgFiltrar(soNovidades(baseItens()), est.tamanhos, est.cores)); }
   // Novidades sem grupo (Danilo, 24/11): 2 Vestidos, 2 Blusas e 2 Calcas, uma secao por grupo, e o botao Ver Novidades
@@ -10899,7 +10979,7 @@ function tgPgMontar(q, cat, res) {
       rot = tituloCaso(q);
       ocas = typeof TG_CHIPS_OCASIAO !== 'undefined' && Array.isArray(TG_CHIPS_OCASIAO) ? TG_CHIPS_OCASIAO : [];
       for (j = 0; j < ocas.length; j++) { if (ocas[j] && ocas[j].consulta === est.base) { rot = ocas[j].rotulo; } }
-    } else if (grupoQ && normalizeText(q).split(' ').length === 1) { rot = TG_GRUPOS[grupoQ].rotulo; } else { rot = tituloCaso(q); }
+    } else if (grupoQ && normalizeText(q).split(' ').length === 1) { rot = TG_GRUPOS[grupoQ].rotulo; } else { rot = tituloCaso(res.ignoradas && res.consultaUsada ? res.consultaUsada : q); }
     // titulo da ordenacao (Danilo, 24/11): "Lançamentos em Vestidos", "Melhores Ofertas em Vestidos"; Novidades: "Novidades em Vestidos"
     pre = 'Você está buscando por: ';
     if (est.novidades) { pre = 'Novidades em '; }
@@ -10933,7 +11013,7 @@ function tgPgMontar(q, cat, res) {
     }
     pintarTitulo();
     // o aviso "Buscando por: ... no tamanho G" sai junto com o filtro do tamanho da busca
-    if (tamDaBusca && aviso) { if (est.tamanhos.length) { aviso.classList.remove('tg-busca-oculto'); } else { aviso.classList.add('tg-busca-oculto'); } }
+    if (tamDaBusca && aviso && !res.ignoradas) { if (est.tamanhos.length) { aviso.classList.remove('tg-busca-oculto'); } else { aviso.classList.add('tg-busca-oculto'); } }
     if (est.novidades && est.atual.length) { verNov.classList.remove('tg-busca-oculto'); } else { verNov.classList.add('tg-busca-oculto'); }
     // sem peca na combinacao: mensagem com saida
     while (vazio.firstChild) { vazio.removeChild(vazio.firstChild); }
@@ -11200,11 +11280,13 @@ function tgPgMontar(q, cat, res) {
         semTam = rSem.results.filter(function (it) { return urlProduto(it.s) && precoFinal(it); });
         if (!semTam.length) { return; }
         itens = semTam; mapa = tgGruposCores(itens); est.atual = itens; est.tamanhos = ids; destaque = null; fortes = tgPgFortes(rSem); tamDaBusca = true;
+        tamDigitado = pedidos; idsDaBusca = ids.slice();
         if (rSem.selos) { selos = rSem.selos; }
       })();
     }
   } catch (e) {}
-  if (res.tamanho) { aviso = tgAcAviso(res.tamanho); }
+  if (res.ignoradas && res.ignoradas.length && res.consultaUsada) { aviso = tgAvisoIgnoradas(res, 'tg-busca-aviso-nome tg-busca-ignorou'); }
+  else if (res.tamanho) { aviso = tgAcAviso(res.tamanho); }
   else if (!grupoQ && !tgPgCasaNome(q, itens.slice(0, 6))) { aviso = el('div', { 'class': 'tg-busca-aviso-nome', role: 'status' }, ['Não encontramos “' + String(q).trim().slice(0, 60) + '”. Veja peças com nome parecido:']); }
   var precisaNov = urlLer();
   // chips acima da barra (Danilo, 24/11): ficam a vista, com respiro, e a barra (Ordenar, Tamanho, Cor, grade) gruda no topo ao rolar

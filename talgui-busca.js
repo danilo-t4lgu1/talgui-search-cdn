@@ -1965,6 +1965,12 @@ var TG_CHIPS_OCASIAO = [
 ];
 // Selecao dos chips Wedding e Madrinhas/Convidadas (Danilo, 19/11): so vestidos com estoque.
 // Wedding = vestidos Off-White (a familia de cor branco inclui o Branco antigo); Madrinhas/Convidadas = todos os outros vestidos. Enquanto nao ha tag no catalogo, vale esta regra.
+// Vestido curto: tag de comprimento da curadoria (chip:curto) ou do cadastro (curto/mini), ou o nome diz Curto/Mini.
+function tgVestidoCurto(it) {
+  var g = Array.isArray(it.g) ? it.g : [], i, t;
+  for (i = 0; i < g.length; i++) { t = String(g[i]).toLowerCase(); if (t === 'chip:curto' || t === 'curto' || t === 'mini') return true; }
+  return / (curto|mini) /.test(' ' + normalizeText(it.n) + ' ');
+}
 function tgSelecaoVestidos(catalog, tipo) {
   var out = [], i, it, f, branco;
   if (!Array.isArray(catalog)) return out;
@@ -1974,6 +1980,8 @@ function tgSelecaoVestidos(catalog, tipo) {
     if (normalizeText(it.n).split(' ')[0] !== 'vestido') continue;
     f = tgFamiliaCor(it);
     branco = !!(f && f.chave === 'branco');
+    // 30/11 (Danilo): vestido curto nao e ocasiao de casamento; o curto branco sai do Wedding (e nao vai para Madrinhas/Convidadas)
+    if (branco && tgVestidoCurto(it)) continue;
     if (tipo === 'wedding' ? branco : !branco) out.push(it);
   }
   return tgOrdenar(out, 'best-sellers');
@@ -2200,19 +2208,56 @@ function tgConjuntosIntercalados(lista) {
 // por palavra no nome. Chip sem nenhuma peca no grupo nao aparece (so Novidades fica sempre). Wedding usa a regra dos vestidos Off-White.
 var TG_GRUPOS = {
   vestidos: { rotulo: 'Vestidos', tipos: ['vestido', 'vestidos'], chips: [
-    { id: 'curtos', rotulo: 'Curtos', tags: ['curto', 'curtos', 'mini'], nomes: ['curto', 'mini'] },
-    { id: 'midi', rotulo: 'Midi', tags: ['midi'], nomes: ['midi'] },
-    { id: 'longos', rotulo: 'Longos', tags: ['longo', 'longos', 'maxi'], nomes: ['longo', 'maxi'] },
+    { id: 'curtos', rotulo: 'Curtos', tags: ['chip:curto', 'curto', 'curtos', 'mini'], nomes: ['curto', 'mini'] },
+    { id: 'midi', rotulo: 'Midi', tags: ['chip:midi', 'midi'], nomes: ['midi'] },
+    { id: 'longos', rotulo: 'Longos', tags: ['chip:longo', 'longo', 'longos', 'maxi'], nomes: ['longo', 'maxi'] },
     { id: 'wedding', rotulo: 'Wedding', regra: 'wedding' },
     { id: 'novidades', rotulo: 'Novidades', novidades: true }
   ] },
+  // 30/11 (mesa de curadoria v2 do Danilo): forma da blusa pela tag chip:* gravada em massa (cadastro, foto e decisoes do Danilo); tecido pela
+  // curadoria de 25/11. Sem Manga e Tomara que Caia nao tem chip (decisao pendente).
   blusas: { rotulo: 'Blusas', tipos: ['blusa', 'blusas'], chips: [
     { id: 'novidades', rotulo: 'Novidades', novidades: true },
-    { id: 'manga-curta', rotulo: 'Manga Curta', tags: ['manga-curta', 'manga curta'], nomes: ['manga curta'] },
-    { id: 'manga-longa', rotulo: 'Manga Longa', tags: ['manga-longa', 'manga longa'], nomes: ['manga longa'] }
+    { id: 'manga-curta', rotulo: 'Manga Curta', tags: ['chip:manga-curta', 'manga-curta', 'manga curta'], nomes: ['manga curta'] },
+    { id: 'manga-longa', rotulo: 'Manga Longa', tags: ['chip:manga-longa', 'manga-longa', 'manga longa'], nomes: ['manga longa'] },
+    { id: 'mangas-3-4', rotulo: 'Mangas 3/4', tags: ['chip:mangas-3-4'] },
+    { id: 'ombro-so', rotulo: 'Ombro Só', tags: ['chip:ombro-so'], nomes: ['ombro so'] },
+    { id: 'ombro-a-ombro', rotulo: 'Ombro a Ombro', tags: ['chip:ombro-a-ombro'], nomes: ['ombro a ombro'] },
+    { id: 'frente-unica', rotulo: 'Frente Única', tags: ['chip:frente-unica'], nomes: ['frente unica'] },
+    { id: 'com-alcas', rotulo: 'Com Alças', tags: ['chip:com-alcas'] },
+    { id: 'malha', rotulo: 'Malha', tags: ['chip:malha'] },
+    { id: 'alfaiataria', rotulo: 'Alfaiataria', tags: ['chip:alfaiataria'] },
+    { id: 'tricoline', rotulo: 'Tricoline', tags: ['chip:tricoline'] },
+    { id: 'crepe', rotulo: 'Crepe', tags: ['chip:crepe'] },
+    { id: 'bengaline', rotulo: 'Bengaline', tags: ['chip:bengaline'] },
+    { id: 'linho', rotulo: 'Linho', tags: ['chip:linho'] },
+    { id: 'veludo', rotulo: 'Veludo', tags: ['chip:veludo'] },
+    { id: 'tule', rotulo: 'Tule', tags: ['chip:tule'] },
+    { id: 'cetim', rotulo: 'Cetim', tags: ['chip:cetim'] },
+    { id: 'sarja', rotulo: 'Sarja', tags: ['chip:sarja'] },
+    { id: 'trico', rotulo: 'Tricô', tags: ['chip:trico'] }
   ] },
-  // v14 (Danilo, 24/11): Justa, Reta e Pantalona ficam fora ate as tags de Modelagem serem gravadas em massa (voltam como estavam).
-  calcas: { rotulo: 'Calças', tipos: ['calca', 'calcas'], chips: [] }
+  // 30/11: modelagem pela mesa v2 (Justa, Solta, Ampla, Reta, Wide Leg, Cenoura, Aladim). Pantalona nao tem chip (nao ha pantalona em estoque;
+  // quem busca "pantalona" ve a esgotada e as parecidas). Tecido pela curadoria de 25/11.
+  calcas: { rotulo: 'Calças', tipos: ['calca', 'calcas'], chips: [
+    { id: 'novidades', rotulo: 'Novidades', novidades: true },
+    { id: 'justa', rotulo: 'Justa', tags: ['chip:justa'] },
+    { id: 'solta', rotulo: 'Solta', tags: ['chip:solta'] },
+    { id: 'ampla', rotulo: 'Ampla', tags: ['chip:ampla'] },
+    { id: 'reta', rotulo: 'Reta', tags: ['chip:reta'] },
+    { id: 'wide-leg', rotulo: 'Wide Leg', tags: ['chip:wide-leg'], nomes: ['wide leg'] },
+    { id: 'cenoura', rotulo: 'Cenoura', tags: ['chip:cenoura'], nomes: ['cenoura'] },
+    { id: 'aladim', rotulo: 'Aladim', tags: ['chip:aladim'], nomes: ['aladim'] },
+    { id: 'alfaiataria', rotulo: 'Alfaiataria', tags: ['chip:alfaiataria'] },
+    { id: 'tricoline', rotulo: 'Tricoline', tags: ['chip:tricoline'] },
+    { id: 'malha', rotulo: 'Malha', tags: ['chip:malha'] },
+    { id: 'crepe', rotulo: 'Crepe', tags: ['chip:crepe'] },
+    { id: 'linho', rotulo: 'Linho', tags: ['chip:linho'] },
+    { id: 'cetim', rotulo: 'Cetim', tags: ['chip:cetim'] },
+    { id: 'bengaline', rotulo: 'Bengaline', tags: ['chip:bengaline'] },
+    { id: 'sarja', rotulo: 'Sarja', tags: ['chip:sarja'] },
+    { id: 'tule', rotulo: 'Tule', tags: ['chip:tule'] }
+  ] }
 };
 // Grupo (vestidos | blusas | calcas) de uma peca pelo primeiro termo do nome; '' se for outro tipo.
 function tgGrupoDoItem(it) {
@@ -2238,6 +2283,11 @@ function tgChipDoGrupo(grupo, id) {
   for (i = 0; i < g.chips.length; i++) { if (g.chips[i].id === id) return g.chips[i]; }
   return null;
 }
+// A peca ja passou pela curadoria (tem alguma tag chip:): os chips valem so pelas tags dela (o nome nao acrescenta chip).
+function tgTemCuradoria(tags) {
+  for (var i = 0; i < tags.length; i++) { if (String(tags[i]).indexOf('chip:') === 0) return true; }
+  return false;
+}
 function tgItensDoChip(catalog, grupo, id) {
   var chip = tgChipDoGrupo(grupo, id), base, out = [], i, it, n, tags, t, j, achou;
   if (!chip || chip.novidades) return tgItensDoGrupo(catalog, grupo);
@@ -2247,7 +2297,7 @@ function tgItensDoChip(catalog, grupo, id) {
     it = base[i]; achou = false;
     tags = Array.isArray(it.g) ? it.g : [];
     for (j = 0; j < tags.length && !achou; j++) { t = String(tags[j]).toLowerCase(); if (chip.tags && chip.tags.indexOf(t) >= 0) achou = true; }
-    if (!achou && chip.nomes) {
+    if (!achou && chip.nomes && !tgTemCuradoria(tags)) {
       n = ' ' + normalizeText(it.n) + ' ';
       for (j = 0; j < chip.nomes.length && !achou; j++) { if (n.indexOf(' ' + chip.nomes[j] + ' ') >= 0) achou = true; }
     }
@@ -2261,7 +2311,8 @@ function tgChipsDoGrupo(catalog, grupo) {
   if (!g) return out;
   for (i = 0; i < g.chips.length; i++) {
     c = g.chips[i];
-    if (c.novidades || tgItensDoChip(catalog, grupo, c.id).length) out.push({ id: c.id, rotulo: c.rotulo, novidades: !!c.novidades });
+    // 25/11: chip com menos de 3 pecas nao aparece (Bengaline com 1 calca nao vale um chip)
+    if (c.novidades || tgItensDoChip(catalog, grupo, c.id).length >= 3) out.push({ id: c.id, rotulo: c.rotulo, novidades: !!c.novidades });
   }
   return out;
 }
@@ -2572,8 +2623,9 @@ function tgCatGuardadoGravar(st, url, bruto, agora) {
 }
 
 // Tag de ocasiao aceita no campo g: minuscula, sem acento, 1 a 30 caracteres de a-z, 0-9, espaco, sublinhado e hifen.
-var TG_CAT_G_RE = /^[a-z0-9][a-z0-9 _-]{0,29}$/;
-var TG_CAT_G_MAX = 8;
+// 30/11: tambem com o prefixo "chip:" das tags da curadoria gravadas em massa (antes eram descartadas aqui e nenhum chip da curadoria valia no site).
+var TG_CAT_G_RE = /^(chip:)?[a-z0-9][a-z0-9 _-]{0,29}$/;
+var TG_CAT_G_MAX = 12;
 
 function tgHandleOk(s) { return typeof s === 'string' && /^[a-z0-9][a-z0-9-]{0,200}$/.test(s); }
 function tgNumOk(v) { return typeof v === 'number' && isFinite(v); }

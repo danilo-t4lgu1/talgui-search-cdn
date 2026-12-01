@@ -8276,7 +8276,53 @@ var TG_CSS_V17 = [
   '.tg-busca-dk-cor:has(.tg-busca-bolinha[data-cor="animal-print"]) span:last-child{overflow:visible;text-overflow:clip}'
 ];
 
-var TG_CSS = [tgCssVars()].concat(TG_CSS_BASE, TG_CSS_OVERLAY, TG_CSS_CARD, tgCssCores(), TG_CSS_PAGINA, TG_CSS_DESK, TG_CSS_V17, TG_CSS_NOME_1L).join('\n');
+// v18 (Danilo, 01/12): (1) contorno nos cards da busca inicial e da digitacao, igual ao da grade de resultados (foto de borda a borda, texto com
+// respiro); (2) titulos das paginas de resultado maiores no desktop; (3) Conjuntos com o criterio do celular: tamanho escolhido na grade e
+// "ADICIONAR CONJUNTO À SACOLA" embaixo do par.
+var TG_CSS_V18 = [
+  '#tg-busca-overlay .tg-busca-card,.tg-busca-vt-grade .tg-busca-card{border:1px solid #e6e1da;padding-bottom:12px}',
+  '#tg-busca-overlay .tg-busca-card>:not(.tg-busca-card-midia),.tg-busca-vt-grade .tg-busca-card>:not(.tg-busca-card-midia){margin-left:10px;margin-right:10px}',
+  '#tg-busca-overlay .tg-busca-card .tg-busca-add.tg-busca-ver,.tg-busca-vt-grade .tg-busca-card .tg-busca-add.tg-busca-ver{width:auto}',
+  '#tg-busca-overlay .tg-busca-card,.tg-busca-vt-grade .tg-busca-card,.tg-busca-grade .tg-busca-card{transition:border-color .15s}',
+  '#tg-busca-overlay .tg-busca-card:hover,.tg-busca-vt-grade .tg-busca-card:hover,.tg-busca-grade .tg-busca-card:hover{border-color:#cfc7bc}',
+  // titulos: "Voce esta buscando por", "Nao encontramos", Conjuntos, Ocasioes
+  '.tg-busca-voce{margin:48px 0 8px;font-size:20px;letter-spacing:.14em;line-height:1.35}',
+  '.tg-busca-voce::after{width:48px;margin-top:18px}',
+  '.tg-busca-oc-cab-frase{max-width:760px;margin:14px auto 0;text-align:center;font-size:14px}',
+  '.tg-busca-contador{margin-top:14px;font-size:14px}',
+  '.tg-busca-cj-sub{margin:14px 0 28px;font-size:14px}',
+  '#tg-busca-resultados .tg-busca-vt-topo .tg-busca-secao-titulo{font-size:16px}',
+  '.tg-busca-grade-titulo{font-size:15px}',
+  // Conjuntos: tamanhos clicaveis, aviso da outra peca e o botao do conjunto embaixo do par (largura das duas pecas, centrado)
+  '.tg-busca-hc-tams-rot{margin:16px 0 0;font-size:13px;color:var(--tgb-cor-texto)}',
+  '.tg-busca-hc .tg-busca-hc-tams.tg-busca-hc-tams-btn{gap:6px;margin-top:8px}',
+  'button.tg-busca-hc-tam-btn{min-width:40px;height:36px;padding:0 6px;border:1px solid var(--tgb-cor-borda);border-radius:0;background:var(--tgb-cor-fundo);font:inherit;font-size:13px;line-height:1;color:var(--tgb-cor-texto);cursor:pointer;transition:border-color .15s,background .15s,color .15s}',
+  'button.tg-busca-hc-tam-btn:hover{border-color:var(--tgb-cor-texto)}',
+  'button.tg-busca-hc-tam-btn.tg-busca-hc-tam-sel{border-color:var(--tgb-cor-texto);background:var(--tgb-cor-texto);color:var(--tgb-cor-fundo);font-weight:600}',
+  'button.tg-busca-hc-tam-btn:focus-visible,button.tg-busca-hc-add:focus-visible{outline:2px solid var(--tgb-cor-texto);outline-offset:2px}',
+  '.tg-busca-hc-aviso{margin:10px 0 0;font-size:12.5px;line-height:1.4;color:var(--tgb-cor-texto)}',
+  '.tg-busca-hc-par>.tg-busca-hc-acoes{position:relative;grid-column:1 / -1;justify-self:center;width:min(100%,460px);margin:-8px 0 0}',
+  'button.tg-busca-hc-add{display:flex;width:100%;align-items:center;justify-content:center;min-height:48px;padding:0 20px;border:1px solid var(--tgb-cor-texto);border-radius:0;background:var(--tgb-cor-texto);color:var(--tgb-cor-fundo);font:inherit;font-size:13px;font-weight:600;letter-spacing:.08em;white-space:nowrap;cursor:pointer;transition:background .15s,color .15s}',
+  'button.tg-busca-hc-add:hover{background:var(--tgb-cor-fundo);color:var(--tgb-cor-texto)}',
+  'button.tg-busca-hc-add[aria-busy="true"]{opacity:.7;cursor:progress}',
+  '.tg-busca-cj-aviso{position:absolute;right:0;bottom:calc(100% + 10px);left:0;z-index:3;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 8px 8px 16px;border-radius:10px;background:#1f1f1f;color:#fff;box-shadow:0 8px 24px rgba(0,0,0,.18);animation:tg-busca-cj-aviso .26s ease}',
+  'p.tg-busca-cj-aviso-txt{display:flex;align-items:center;gap:10px;min-width:0;margin:0;font-size:13px;line-height:1.35;color:#fff}',
+  'p.tg-busca-cj-aviso-txt::before{content:"";flex:none;width:10px;height:5px;margin-top:-3px;border-left:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg)}',
+  'button.tg-busca-cj-aviso-ver{flex:none;min-height:38px;margin:0;padding:0 16px;border:1px solid #fff;border-radius:999px;background:#fff;color:#111;font-family:inherit;font-size:12.5px;font-weight:600;line-height:1;cursor:pointer}',
+  '@keyframes tg-busca-cj-aviso{from{opacity:0;transform:translateY(8px)}}',
+  '.tg-busca-hc-add-status{margin:8px 0 0;text-align:center;font-size:12.5px;line-height:1.4;color:var(--tgb-cor-texto)}',
+  '.tg-busca-hc-add-status:empty{display:none}',
+  '.tg-busca-hc-add-status.tg-busca-hc-add-erro{color:#a1261b}',
+  '@media (prefers-reduced-motion:reduce){.tg-busca-cj-aviso{animation:none}}',
+  // Danilo, 01/12: cada conjunto dentro de um contorno (fica claro que as duas pecas formam o mesmo conjunto), como no celular
+  '.tg-busca-pagina-conj .tg-busca-hc-lista{gap:28px}',
+  '.tg-busca-pagina-conj .tg-busca-hc-par,.tg-busca-pagina-conj .tg-busca-hc-par:first-child{padding:32px;border:1px solid #e6e1da;background:var(--tgb-cor-fundo)}',
+  '.tg-busca-pagina-conj .tg-busca-hc-par>.tg-busca-hc-acoes{margin:-4px 0 0}',
+  '.tg-busca-vt-par{padding:14px 16px 16px;border:1px solid #e6e1da}',
+  '.tg-busca-vt-par .tg-busca-vt-par-cards{gap:16px}'
+];
+
+var TG_CSS = [tgCssVars()].concat(TG_CSS_BASE, TG_CSS_OVERLAY, TG_CSS_CARD, tgCssCores(), TG_CSS_PAGINA, TG_CSS_DESK, TG_CSS_V17, TG_CSS_V18, TG_CSS_NOME_1L).join('\n');
 
 function injetarEstilos() {
   if (document.getElementById('tg-busca-estilos')) { return; }
@@ -10803,9 +10849,10 @@ function tgRgVer(p, op) {
   irmaos = (tgGrupoDe(op && op.mapa, p) || {}).irmaos || [p];
   ver = el('button', { type: 'button', 'class': 'tg-busca-add tg-busca-ver', 'aria-label': 'Ver peça: ' + p.n }, ['Ver peça']);
   ver.addEventListener('click', function () {
-    // peca de conjunto (vitrine do desktop): o modal abre com as duas pecas do par
-    if (op && op.conjunto && typeof tgQuickViewConjunto === 'function') {
-      try { tgQuickViewConjunto(op.conjunto, { aoFechar: function () { try { ver.focus(); } catch (e3) {} }, origem: 'conjuntos' }); emitir('tg_busca_tapete_click', { position: op.posicao || 0, reason: 'conjuntos' }); } catch (e) {}
+    // peca de conjunto (vitrine do desktop). v18 (Danilo, 01/12; criterio do celular de 26/11): na vitrine o conjunto e so para ver; o modal
+    // abre so com AQUELA peca (sem o modal das duas). Escolher os tamanhos e adicionar o conjunto fica em "Ver todos os conjuntos".
+    if (op && op.conjunto) {
+      try { tgRgAbrirQuickView(p, [p], null, ver); emitir('tg_busca_tapete_click', { position: op.posicao || 0, reason: 'conjuntos' }); } catch (e) {}
       return;
     }
     try { tgRgAbrirQuickView(p, irmaos, pedido, ver); } catch (e) {}
@@ -11144,14 +11191,15 @@ function tgEhBuscaConjuntos(q) {
 // Foto a esquerda; nome, bolinhas de cor, preco, tamanhos em estoque e "Detalhes da peca" a direita. Usado na tela inicial e na pagina de Conjuntos.
 // op: { mapa (tgGruposCores), conjunto (o par: tocar em qualquer parte abre o modal do conjunto), posicao, secao, aoAbrir }.
 function tgHCard(p, op) {
-  var href = urlProduto(p.s), pr = precoFinal(p), mc, abrir, f, nome, det, cores = null, tams = [], i, card, corUnica, g, bolas = [], lista = [], gi, ir;
+  var href = urlProduto(p.s), pr = precoFinal(p), mc, abrir, f, nome, det, cores = null, tams = [], i, card, corUnica, g, bolas = [], lista = [], gi, ir, aviso, tamsBox, inf, precoNo;
   if (!href || !pr) { return null; }
   op = op || {};
   mc = typeof tgModeloCor === 'function' ? tgModeloCor(p.n) : { modelo: p.n, cor: '' };
   abrir = function (no, alvo) {
     try {
       if (typeof op.aoAbrir === 'function') { op.aoAbrir(no, alvo || p); }
-      else if (op.conjunto && typeof tgQuickViewConjunto === 'function') { tgQuickViewConjunto(op.conjunto, { aoFechar: function () { try { if (no && no.focus) { no.focus(); } } catch (e) {} }, origem: op.secao || 'conjuntos' }); }
+      // v18 (Danilo, 01/12): o mesmo criterio do celular (doc Modal Conjuntos, 25/11): sem o modal das duas pecas; "Ver peça" abre o modal DAQUELA peca
+      else if (op.conjunto) { tgRgAbrirQuickView(p, [p], null, no); }
       else { tgRgAbrirQuickView(alvo || p, op.irmaos || (tgGrupoDe(op.mapa, p) || {}).irmaos || [p], null, no); }
       emitir('tg_busca_tapete_click', { position: op.posicao || 0, reason: op.secao || '' });
     } catch (e) {}
@@ -11182,24 +11230,115 @@ function tgHCard(p, op) {
     corUnica = el('div', { 'class': 'tg-busca-cores tg-busca-hc-cores' }, [el('span', { 'class': 'tg-busca-bolinha tg-busca-bolinha-atual', 'data-cor': tgCorSlug(mc.cor), 'aria-hidden': 'true' }), el('span', { 'class': 'tg-busca-hc-cor' }, [mc.cor])]);
     cores = corUnica;
   }
-  if (Array.isArray(p.sz)) { for (i = 0; i < p.sz.length && i < 10; i++) { if (typeof p.sz[i] === 'string' && p.sz[i]) { tams.push(el('span', { 'class': 'tg-busca-hc-tam' }, [p.sz[i]])); } } }
-  card = el('div', { 'class': 'tg-busca-hc' + (op.conjunto ? ' tg-busca-hc-conj' : '') }, [
-    f,
-    el('div', { 'class': 'tg-busca-hc-inf' }, [
-      nome,
-      el('div', { 'class': 'tg-busca-preco tg-busca-hc-preco' }, [el('strong', null, [reais(pr.final)]), pr.de ? el('s', { 'class': 'tg-busca-de' }, [reais(pr.de)]) : null, typeof linhaPix === 'function' ? linhaPix(pr.final) : null]), // QA 3.4 (25/11)
-      cores,
-      tams.length ? el('div', { 'class': 'tg-busca-hc-tams', role: 'img', 'aria-label': 'Tamanhos em estoque: ' + p.sz.join(', ') }, tams) : null,
-      det
-    ])
-  ]);
+  if (Array.isArray(p.sz)) {
+    for (i = 0; i < p.sz.length && i < 10; i++) {
+      if (typeof p.sz[i] !== 'string' || !p.sz[i]) { continue; }
+      if (op.conjCtl) {
+        // v18 (Danilo, 01/12; criterio do celular de 25/11): no conjunto o tamanho e escolhido direto na grade (sz = so os em estoque); clicar de novo desmarca
+        (function (t) {
+          var b = el('button', { type: 'button', 'class': 'tg-busca-hc-tam tg-busca-hc-tam-btn', 'aria-pressed': 'false', 'aria-label': 'Tamanho ' + t + ' de ' + p.n }, [t]);
+          b.addEventListener('click', function () { op.conjCtl.escolher(op.parte, t); });
+          tams.push(b);
+        })(p.sz[i]);
+      } else { tams.push(el('span', { 'class': 'tg-busca-hc-tam' }, [p.sz[i]])); }
+    }
+  }
+  precoNo = el('div', { 'class': 'tg-busca-preco tg-busca-hc-preco' }, [el('strong', null, [reais(pr.final)]), pr.de ? el('s', { 'class': 'tg-busca-de' }, [reais(pr.de)]) : null, typeof linhaPix === 'function' ? linhaPix(pr.final) : null]); // QA 3.4 (25/11)
+  if (op.conjCtl) {
+    aviso = el('p', { 'class': 'tg-busca-hc-aviso tg-busca-oculto', role: 'status', 'aria-live': 'polite' });
+    tamsBox = tams.length ? el('div', { 'class': 'tg-busca-hc-tams tg-busca-hc-tams-btn', role: 'group', 'aria-label': 'Escolha o tamanho: ' + p.n }, tams) : null;
+    op.conjCtl.registrar(op.parte, { botoes: tams, aviso: aviso });
+    inf = [nome, precoNo, cores, tamsBox ? el('p', { 'class': 'tg-busca-hc-tams-rot' }, ['Tamanhos']) : null, tamsBox, aviso, det];
+  } else {
+    inf = [nome, precoNo, cores, tams.length ? el('div', { 'class': 'tg-busca-hc-tams', role: 'img', 'aria-label': 'Tamanhos em estoque: ' + p.sz.join(', ') }, tams) : null, det];
+  }
+  card = el('div', { 'class': 'tg-busca-hc' + (op.conjunto ? ' tg-busca-hc-conj' : '') }, [f, el('div', { 'class': 'tg-busca-hc-inf' }, inf)]);
   return card;
 }
-// Um conjunto = as duas pecas em cards separados (Danilo, 24/11): tocar em qualquer uma abre o modal com as duas.
+// Um conjunto = as duas pecas em cards separados (Danilo, 24/11).
+// v18 (Danilo, 01/12): o criterio do celular (doc Modal Conjuntos, 25/11) passa a valer no desktop: o tamanho de cada peca e escolhido direto na
+// grade; escolhido um, avisa para escolher o da outra; com os dois, aparece "ADICIONAR CONJUNTO À SACOLA" embaixo do par, que poe as duas pecas
+// na sacola (a sacola nao abre sozinha; o aviso escuro traz "Ver sacola"). "Ver peça" abre o modal daquela peca (sem o modal das duas).
+var TG_CJ_MASCULINOS = ['short', 'shorts', 'top', 'cropped', 'colete', 'body', 'blazer', 'macacao', 'casaco', 'kimono', 'quimono', 'sueter', 'cardigan'];
+function tgCjNomeCurto(p) {
+  var m = typeof tgModeloCor === 'function' ? tgModeloCor(p.n) : null;
+  return (m && m.modelo) || p.n;
+}
+function tgCjArtigo(p) {
+  var w = normalizeText(String(p && p.n || '')).split(' ')[0];
+  return TG_CJ_MASCULINOS.indexOf(w) >= 0 ? 'do' : 'da';
+}
+function tgCjControle(c) {
+  var sel = { cima: null, baixo: null }, ui = {}, ocupado = false, btn, status, acoes, ctl, aviso, tAviso = null;
+  function avisoFechar() { clearTimeout(tAviso); aviso.classList.add('tg-busca-oculto'); while (aviso.firstChild) { aviso.removeChild(aviso.firstChild); } }
+  function avisoMostrar() {
+    var ver = el('button', { type: 'button', 'class': 'tg-busca-cj-aviso-ver' }, ['Ver sacola']);
+    ver.addEventListener('click', function () { try { avisoFechar(); if (typeof tgQvVerSacola === 'function') { tgQvVerSacola(null); } } catch (e) {} });
+    avisoFechar();
+    aviso.appendChild(el('p', { 'class': 'tg-busca-cj-aviso-txt' }, ['Conjunto adicionado à sacola']));
+    aviso.appendChild(ver);
+    aviso.classList.remove('tg-busca-oculto');
+    tAviso = setTimeout(avisoFechar, 6000);
+  }
+  btn = el('button', { type: 'button', 'class': 'tg-busca-hc-add' }, ['ADICIONAR CONJUNTO À SACOLA']);
+  status = el('p', { 'class': 'tg-busca-hc-add-status', role: 'status', 'aria-live': 'polite' });
+  aviso = el('div', { 'class': 'tg-busca-cj-aviso tg-busca-oculto', role: 'status', 'aria-live': 'polite' });
+  acoes = el('div', { 'class': 'tg-busca-hc-acoes tg-busca-oculto' }, [aviso, btn, status]);
+  function limparStatus() { while (status.firstChild) { status.removeChild(status.firstChild); } status.classList.remove('tg-busca-hc-add-erro'); }
+  function pintar() {
+    var parte, k, b, outra;
+    for (parte in ui) {
+      if (!Object.prototype.hasOwnProperty.call(ui, parte)) { continue; }
+      for (k = 0; k < ui[parte].botoes.length; k++) {
+        b = ui[parte].botoes[k];
+        b.setAttribute('aria-pressed', b.textContent === sel[parte] ? 'true' : 'false');
+        if (b.textContent === sel[parte]) { b.classList.add('tg-busca-hc-tam-sel'); } else { b.classList.remove('tg-busca-hc-tam-sel'); }
+      }
+      outra = parte === 'cima' ? 'baixo' : 'cima';
+      if (sel[outra] && !sel[parte]) {
+        tgTexto(ui[parte].aviso, 'Agora escolha o tamanho ' + tgCjArtigo(c[parte]) + ' ' + tgCjNomeCurto(c[parte]));
+        ui[parte].aviso.classList.remove('tg-busca-oculto');
+      } else { ui[parte].aviso.classList.add('tg-busca-oculto'); }
+    }
+    if (sel.cima && sel.baixo) { acoes.classList.remove('tg-busca-oculto'); } else { acoes.classList.add('tg-busca-oculto'); }
+  }
+  btn.addEventListener('click', function () {
+    var tc = sel.cima, tb = sel.baixo, r1;
+    if (ocupado || !tc || !tb) { return; }
+    ocupado = true; limparStatus();
+    btn.setAttribute('aria-busy', 'true'); avisoFechar(); tgTexto(btn, 'ADICIONANDO…');
+    // uma peca depois da outra (duas adicoes ao mesmo tempo podem se atropelar no carrinho da plataforma)
+    tgRgAdicionar(c.cima, tc).then(function (r) { r1 = r; return tgRgAdicionar(c.baixo, tb); }).then(function (r2) {
+      var falhou = [];
+      ocupado = false; btn.removeAttribute('aria-busy');
+      if (!r1.ok) { falhou.push(tgCjNomeCurto(c.cima) + ' (' + tc + ')'); }
+      if (!r2.ok) { falhou.push(tgCjNomeCurto(c.baixo) + ' (' + tb + ')'); }
+      emitir('tg_busca_conj_add', { reason: !falhou.length ? 'ok' : (falhou.length === 2 ? 'erro' : 'parcial'), item_id: String(c.cima.id) + '+' + String(c.baixo.id), value: (function () { try { return (r1.ok ? precoFinal(c.cima).final : 0) + (r2.ok ? precoFinal(c.baixo).final : 0); } catch (e) { return undefined; } })() });
+      tgTexto(btn, 'ADICIONAR CONJUNTO À SACOLA');
+      if (!falhou.length) { avisoMostrar(); return; }
+      status.classList.add('tg-busca-hc-add-erro');
+      if (falhou.length === 2) { tgTexto(status, 'Não deu para adicionar o conjunto agora. Tente de novo.'); }
+      else { tgTexto(status, 'Não deu para adicionar: ' + falhou[0] + '. A outra peça foi para a sacola.'); }
+    });
+  });
+  ctl = {
+    acoes: acoes,
+    registrar: function (parte, o) { ui[parte] = o; },
+    escolher: function (parte, t) {
+      if (ocupado) { return; }
+      sel[parte] = sel[parte] === t ? null : t;
+      limparStatus(); avisoFechar(); tgTexto(btn, 'ADICIONAR CONJUNTO À SACOLA');
+      pintar();
+    }
+  };
+  return ctl;
+}
 function tgHConjunto(c, pos, secao) {
-  var a = tgHCard(c.cima, { conjunto: c, posicao: pos, secao: secao }), b = tgHCard(c.baixo, { conjunto: c, posicao: pos, secao: secao });
+  var ctl = tgCjControle(c),
+    a = tgHCard(c.cima, { conjunto: c, posicao: pos, secao: secao, conjCtl: ctl, parte: 'cima' }),
+    b = tgHCard(c.baixo, { conjunto: c, posicao: pos, secao: secao, conjCtl: ctl, parte: 'baixo' });
   if (!a || !b) { return null; }
-  return el('div', { 'class': 'tg-busca-hc-par', role: 'group', 'aria-label': 'Conjunto ' + (c.cor || '') }, [a, b]);
+  return el('div', { 'class': 'tg-busca-hc-par', role: 'group', 'aria-label': 'Conjunto ' + (c.cor || '') }, [a, b, ctl.acoes]);
 }
 
 // ---------------------------------------------------------------- pagina de Conjuntos (/search/?q=conjuntos)

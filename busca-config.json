@@ -1,8 +1,8 @@
 {
   "v": 2,
   "active": true,
-  "injetor": "e93a875e04bb3e6b2c9a80d4202b21c8e8c798cc",
-  "sri": "sha384-YdsPrOhN1qdf5H++ymnP/ayvIDhR0bn/GfPkWLw/Ly30JU3DhHz87uB2+L/v9RtA",
+  "injetor": "18e374b1569052bf17a3b66c3fded0dfe1f49f97",
+  "sri": "sha384-4Szew8t2H/CIcdZm6ZTvkEL9F3URVIxHWVm4p1F9mMhtR/uGPbLywvbqdAZGSRog",
   "catalogo": "main",
   "min_loader": 1,
   "features": {
@@ -10,6 +10,6 @@
     "resgate": true,
     "desktop": true
   },
-  "updated_at": "2026-12-01T11:28:27.921Z",
+  "updated_at": "2026-12-01T14:23:55.684Z",
   "kill_switch_reason": ""
 }

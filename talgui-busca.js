@@ -920,7 +920,8 @@ var TG_ESG_COMPRIMENTOS = { longo: 'longo', longa: 'longo', maxi: 'longo', midi:
 // "Assinatura" de cor de uma peca: familia de cor (preto, off-white...) ou estampa; '' se nao der para dizer.
 function tgCorAssinatura(it) {
   var f = tgFamiliaCor(it), n, i;
-  if (f && f.chave) return 'cor:' + f.chave;
+  if (f && f.chave && f.chave !== 'animal-print') return 'cor:' + f.chave; // v17: Animal Print segue como estampa aqui (parecidas do esgotado)
+  if (f && f.chave === 'animal-print') return 'est:animal';
   n = ' ' + normalizeText(it && it.n) + ' ';
   for (i = 0; i < TG_ESG_ESTAMPAS.length; i++) { if (n.indexOf(' ' + TG_ESG_ESTAMPAS[i][0] + ' ') >= 0) return 'est:' + TG_ESG_ESTAMPAS[i][1]; }
   return '';
@@ -1663,7 +1664,41 @@ function tgSemPalavrasSoltas(query, res, catalog) {
   return { consulta: resto.join(' '), soltas: soltas };
 }
 
+// v17 (Danilo, 01/12): "onça", "onça pintada", "oncinha", "leopardo" = a composicao Animal Print (o nome da peca diz Animal Print).
+// Troca so essas palavras; o resto da busca fica ("vestido onça" -> "vestido animal print").
+var TG_ESTAMPA_ANIMAL = [['onca', 'pintada'], ['oncas', 'pintadas'], ['oncinha'], ['oncinhas'], ['onca'], ['oncas'], ['leopardo'], ['leopardos'], ['animal']];
+function tgConsultaEstampa(query) {
+  var ws = normalizeText(query).split(' ').filter(Boolean), out = [], i, k, f, ok, troca = false, temPrint;
+  temPrint = ws.indexOf('print') >= 0;
+  for (i = 0; i < ws.length; i++) {
+    ok = false;
+    for (k = 0; k < TG_ESTAMPA_ANIMAL.length && !ok; k++) {
+      f = TG_ESTAMPA_ANIMAL[k];
+      if (ws.slice(i, i + f.length).join(' ') === f.join(' ')) {
+        if (f[0] === 'animal' && temPrint) break; // "animal print" ja e o termo certo
+        out.push('animal', 'print'); i += f.length - 1; ok = true; troca = true;
+      }
+    }
+    if (!ok) out.push(ws[i]);
+  }
+  return troca ? out.join(' ') : null;
+}
+// Peca com a composicao Animal Print: o nome diz, ou a curadoria marcou (chip:animal-print).
+function tgEhAnimalPrint(it) {
+  var g = it && Array.isArray(it.g) ? it.g : [];
+  if (!it || typeof it.n !== 'string') return false;
+  return g.indexOf('chip:animal-print') >= 0 || (' ' + normalizeText(it.n) + ' ').indexOf(' animal print ') >= 0;
+}
+
 function runSearch(query, catalog, limit, esgotados) {
+  var est = null, res, s, r2;
+  try { est = tgConsultaEstampa(query); } catch (e) { est = null; }
+  if (est) {
+    try { res = tgRunSearchAneisSoltas(est, catalog, limit, esgotados); if (res && res.results && res.results.length) { res.query = query; res.consultaUsada = est; return res; } } catch (e) {}
+  }
+  return tgRunSearchAneisSoltas(query, catalog, limit, esgotados);
+}
+function tgRunSearchAneisSoltas(query, catalog, limit, esgotados) {
   var res = tgRunSearchAneis(query, catalog, limit, esgotados), s, r2;
   try {
     s = tgSemPalavrasSoltas(query, res, catalog);
@@ -1905,7 +1940,10 @@ function tgTamanhosDoFiltro(valores) {
 // Danilo 25/11: o filtro de cor nao separa "Preta" de "Preto", "Amarela" de "Amarelo" etc. (a cor vale no masculino).
 var TG_COR_MASCULINO = { preta: 'preto', amarela: 'amarelo', branca: 'branco', roxa: 'roxo', vermelha: 'vermelho', clara: 'claro', escura: 'escuro', dourada: 'dourado', prateada: 'prateado', alaranjada: 'alaranjado', acinzentada: 'acinzentado' };
 function tgFamiliaCor(item) {
-  var cor = tgModeloCor(item && item.n).cor, n, i, rotulo;
+  var cor, n, i, rotulo;
+  // v17 (Danilo, 01/12): a composicao Animal Print vira uma opcao do filtro de cor (com a bolinha da estampa)
+  if (tgEhAnimalPrint(item)) return { chave: 'animal-print', rotulo: 'Animal Print' };
+  cor = tgModeloCor(item && item.n).cor;
   if (!cor) return null;
   n = tgPalavrasCor(cor).map(function (p) { return TG_COR_MASCULINO[p] || p; }).join(' ');
   if (n === 'white') { n = 'off white'; }
@@ -1960,9 +1998,43 @@ var TG_CHIPS_EM_ALTA = [
 ];
 // Chips de ocasiao (ao lado dos de categoria, so na pagina de resultados). Casual, Eventos e Office sairam (Danilo, 24/11): voltam quando as pecas
 // forem marcadas em massa com as tags certas. Na V1 ficam Vestidos, Blusas, Calcas, Conjuntos, Wedding e Novidades.
-var TG_CHIPS_OCASIAO = [
-  { rotulo: 'Wedding', consulta: 'regra:wedding' }
+// v17 (Danilo, 01/12): Ocasioes = as categorias do site (Fim de Ano, Casual, Eventos, Office Look, Wedding) e Outlet, com as pecas e a ordem de
+// cada categoria (arquivo search_ocasioes.min.json, ver carregarOcasioes). Cada ocasiao tem a sua frase. A consulta 'ocasiao:<id>' e a lista-base
+// da pagina de resultados (tg_cat na URL). Sem o arquivo, nenhum desses chips aparece.
+var TG_OCASIOES_SITE = [
+  { id: 'fim_de_ano', rotulo: 'Fim de Ano', frase: 'Celebre com elegância' },
+  { id: 'casual', rotulo: 'Casual', frase: 'Conforto que te acompanha no dia a dia' },
+  { id: 'eventos', rotulo: 'Eventos', frase: 'Curadoria para a mulher com presença' },
+  { id: 'office_look', rotulo: 'Office Look', frase: 'Elegância em movimento. Do escritório aos compromissos do dia, peças que acompanham sua rotina com estilo, conforto e sofisticação.' },
+  { id: 'wedding', rotulo: 'Wedding', frase: 'Para dizer sim, celebrar e brindar o grande dia' }
 ];
+var TG_OC_OUTLET = { id: 'outlet', rotulo: 'Outlet', frase: '' };
+var TG_OC_HUB_ROTULO = 'Ocasiões';
+var TG_CHIPS_OCASIAO = TG_OCASIOES_SITE.concat([TG_OC_OUTLET]).map(function (o) { return { rotulo: o.rotulo, consulta: 'ocasiao:' + o.id, ocasiao: o.id }; });
+function tgOcasiaoInfo(id) {
+  var i, l = TG_OCASIOES_SITE.concat([TG_OC_OUTLET]);
+  for (i = 0; i < l.length; i++) { if (l[i].id === id) return l[i]; }
+  return null;
+}
+// 'ocasiao:casual' -> 'casual'; qualquer outra coisa -> ''
+function tgOcasiaoDaConsulta(c) { var m = /^ocasiao:([a-z_]{2,20})$/.exec(String(c || '')); return m && tgOcasiaoInfo(m[1]) ? m[1] : ''; }
+// Pecas de uma ocasiao, na ordem da categoria do site. dados = { chave: [ids] } (validarOcasioes). So pecas em estoque do catalogo;
+// Wedding nunca traz vestido curto (Danilo, 30/11).
+function tgItensDaOcasiao(catalog, dados, id) {
+  var out = [], porId = {}, ids, i, it;
+  if (!Array.isArray(catalog) || !dados || !Array.isArray(dados[id])) return out;
+  for (i = 0; i < catalog.length; i++) { it = catalog[i]; if (it && it.id != null) porId[it.id] = it; }
+  ids = dados[id];
+  for (i = 0; i < ids.length; i++) {
+    it = porId[ids[i]];
+    if (!it || typeof it.n !== 'string' || !tgDisponivel(it)) continue;
+    if (id === 'wedding' && tgVestidoCurto(it)) continue;
+    out.push(it);
+  }
+  return out;
+}
+// Dados das ocasioes que o injetor ja baixou (global tgOcDados do inicio.js); null no Node ou antes de chegar.
+function tgOcDadosAgora() { try { return typeof tgOcDados !== 'undefined' && tgOcDados ? tgOcDados : null; } catch (e) { return null; } }
 // Selecao dos chips Wedding e Madrinhas/Convidadas (Danilo, 19/11): so vestidos com estoque.
 // Wedding = vestidos Off-White (a familia de cor branco inclui o Branco antigo); Madrinhas/Convidadas = todos os outros vestidos. Enquanto nao ha tag no catalogo, vale esta regra.
 // Vestido curto: tag de comprimento da curadoria (chip:curto) ou do cadastro (curto/mini), ou o nome diz Curto/Mini.
@@ -1972,8 +2044,13 @@ function tgVestidoCurto(it) {
   return / (curto|mini) /.test(' ' + normalizeText(it.n) + ' ');
 }
 function tgSelecaoVestidos(catalog, tipo) {
-  var out = [], i, it, f, branco;
+  var out = [], i, it, f, branco, dados = tgOcDadosAgora(), cat;
   if (!Array.isArray(catalog)) return out;
+  // v17 (Danilo, 01/12): com a categoria Wedding do site no ar, o Wedding passa a ser os vestidos dela (na ordem dela, sem curto)
+  if (tipo === 'wedding' && dados && dados.wedding) {
+    cat = tgItensDaOcasiao(catalog, dados, 'wedding').filter(function (x) { return normalizeText(x.n).split(' ')[0] === 'vestido'; });
+    if (cat.length) return cat;
+  }
   for (i = 0; i < catalog.length; i++) {
     it = catalog[i];
     if (!it || typeof it.n !== 'string' || !tgDisponivel(it)) continue;
@@ -2365,6 +2442,105 @@ function urlProduto(s) { return typeof s === 'string' && TG_RE_HANDLE.test(s) ? 
 function urlImagem(i) { return typeof i === 'string' && TG_RE_IMG.test(i) ? TG_IMG + i : null; }
 function urlBusca(termo) { return '/search/?q=' + encodeURIComponent(String(termo)); }
 
+// ---------------------------------------------------------------- v17 (Danilo, 01/12): "Primeira vez no site?" e o contato com as especialistas
+// Unico endereco de fora que a busca escreve: o WhatsApp da loja (o mesmo do botao da pagina de produto). Constante do codigo, nunca vem de dado.
+var TG_WHATS_URL = 'https://wa.me/5511993535665';
+var TG_BV_CUPOM = 'PRIMEIRACOMPRA';
+// Icones de linha (24 x 24, traco na cor do texto). Caminhos fixos do proprio codigo.
+var TG_ICONES = {
+  cupom: ['M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z', 'M7.5 7.5h.01'],
+  pix: ['M12 2.8l9.2 9.2-9.2 9.2L2.8 12z', 'M8.2 12l3.8-3.8 3.8 3.8-3.8 3.8z'],
+  entrega: ['M21 7.5l-9-4.5-9 4.5v9l9 4.5 9-4.5z', 'M3 7.5l9 4.5 9-4.5', 'M12 12v9'],
+  conversa: ['M20.5 11.6a8.4 8.4 0 0 1-12.4 7.4L3.5 20.5l1.5-4.4a8.4 8.4 0 1 1 15.5-4.5z', 'M9 10.5h.01', 'M12.5 10.5h.01', 'M16 10.5h.01'],
+  presente: ['M3.5 9h17v3.5h-17z', 'M5 12.5V21h14v-8.5', 'M12 9v12', 'M12 9c-1.5-3.5-5.5-4-5.5-1.6C6.5 9 12 9 12 9z', 'M12 9c1.5-3.5 5.5-4 5.5-1.6C17.5 9 12 9 12 9z']
+};
+function tgIcone(nome, classe) {
+  var ns = 'http://www.w3.org/2000/svg', svg, p, i, d = TG_ICONES[nome] || [];
+  try {
+    svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('width', '20'); svg.setAttribute('height', '20');
+    svg.setAttribute('fill', 'none'); svg.setAttribute('stroke', 'currentColor'); svg.setAttribute('stroke-width', '1.4');
+    svg.setAttribute('stroke-linecap', 'round'); svg.setAttribute('stroke-linejoin', 'round'); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
+    if (classe) { svg.setAttribute('class', classe); }
+    for (i = 0; i < d.length; i++) { p = document.createElementNS(ns, 'path'); p.setAttribute('d', d[i]); svg.appendChild(p); }
+    return svg;
+  } catch (e) { return null; }
+}
+// Icone do WhatsApp: o simbolo do proprio tema (#whatsapp, o mesmo do botao fixo do site); sem ele, um balao de conversa de linha.
+function tgIconeWhats(classe) {
+  var ns = 'http://www.w3.org/2000/svg', svg, u;
+  try {
+    if (document.getElementById('whatsapp')) {
+      svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('class', 'tg-busca-ico-whats' + (classe ? ' ' + classe : '')); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
+      u = document.createElementNS(ns, 'use');
+      u.setAttribute('href', '#whatsapp');
+      try { u.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', '#whatsapp'); } catch (e1) {}
+      svg.appendChild(u);
+      return svg;
+    }
+  } catch (e) {}
+  return tgIcone('conversa', 'tg-busca-ico-whats' + (classe ? ' ' + classe : ''));
+}
+// Link para o WhatsApp da loja, em outra aba (como o botao da pagina de produto).
+function tgLinkWhats(classe, filhos) {
+  var a = el('a', { 'class': classe }, filhos);
+  a.setAttribute('href', TG_WHATS_URL);
+  a.setAttribute('target', '_blank');
+  a.setAttribute('rel', 'noopener');
+  return a;
+}
+// Copia um texto fixo. Promessa de true/false (nunca rejeita).
+function tgCopiar(texto) {
+  function velho() {
+    var t, ok = false;
+    try {
+      t = document.createElement('textarea');
+      t.value = texto; t.setAttribute('readonly', ''); t.style.position = 'fixed'; t.style.opacity = '0'; t.style.top = '0';
+      document.body.appendChild(t); t.select(); ok = document.execCommand('copy'); document.body.removeChild(t);
+    } catch (e) {}
+    return ok;
+  }
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(texto).then(function () { return true; }, function () { return velho(); });
+    }
+  } catch (e) {}
+  return Promise.resolve(velho());
+}
+// Conteudo do "Primeira vez no site?" (igual no celular e no computador; o layout e de cada tela): cupom com Copiar, Pix, entrega e,
+// no fim, o contato com as especialistas. origem ('celular' | 'desktop') vai para a medicao.
+function tgBoasVindasConteudo(origem) {
+  var copiar, txtCopiar, linhas, whats;
+  function medir(r) { try { emitir('tg_busca_boas_vindas', { reason: r, origin: origem }); } catch (e) {} }
+  txtCopiar = el('span', null, ['Copiar']);
+  copiar = el('button', { type: 'button', 'class': 'tg-busca-bv-copiar', 'aria-label': 'Copiar o cupom ' + TG_BV_CUPOM }, [txtCopiar]);
+  copiar.addEventListener('click', function () {
+    tgCopiar(TG_BV_CUPOM).then(function (ok) {
+      try {
+        tgTexto0(txtCopiar, ok ? 'Copiado' : 'Copie: ' + TG_BV_CUPOM);
+        copiar.classList.add('tg-busca-bv-copiado');
+        setTimeout(function () { try { tgTexto0(txtCopiar, 'Copiar'); copiar.classList.remove('tg-busca-bv-copiado'); } catch (e2) {} }, 2200);
+      } catch (e) {}
+    });
+    medir('copiar_cupom');
+  });
+  function linha(icone, filhos, extra) { return el('li', { 'class': 'tg-busca-bv-linha' }, [el('span', { 'class': 'tg-busca-bv-ico' }, [tgIcone(icone)]), el('span', { 'class': 'tg-busca-bv-txt' }, filhos), extra || null]); }
+  linhas = el('ul', { 'class': 'tg-busca-bv-lista' }, [
+    linha('cupom', [el('strong', null, ['R$15,00 de desconto']), ' com o cupom ', el('span', { 'class': 'tg-busca-bv-cupom' }, [TG_BV_CUPOM])], copiar),
+    linha('pix', [el('strong', null, ['+5% OFF']), ' no Pix']),
+    linha('entrega', ['Entrega para todo o Brasil'])
+  ]);
+  whats = tgLinkWhats('tg-busca-bv-whats', [tgIconeWhats(), el('span', null, ['Falar no WhatsApp'])]);
+  whats.addEventListener('click', function () { medir('whatsapp'); });
+  return {
+    lista: linhas,
+    duvida: el('div', { 'class': 'tg-busca-bv-duvida' }, [el('p', { 'class': 'tg-busca-bv-duvida-txt' }, ['Ficou com alguma dúvida? Contate nossas especialistas']), whats]),
+    medir: medir
+  };
+}
+function tgTexto0(no, t) { while (no.firstChild) { no.removeChild(no.firstChild); } no.appendChild(document.createTextNode(String(t))); }
+
 // 26/11: marcas da medicao (rastreio.js) chamadas pelas telas; sem o modulo de medicao, nao fazem nada
 function tgMedirOrigem(tipo) { try { if (typeof tgOrigemMarcar === 'function') { tgOrigemMarcar(tipo); } } catch (e) {} }
 function tgMedirTermo(q) { try { if (typeof tgTermoGuardar === 'function') { tgTermoGuardar(tgTermo(q)); } } catch (e) {} }
@@ -2686,6 +2862,48 @@ function urlEsgotados(urlCatalogo) {
   return urlCatalogo.replace(TG_ESG_ARQUIVO, '/search_catalog_soldout.min.json');
 }
 
+// Ocasioes e Outlet da busca (v17, 01/12): arquivo search_ocasioes.min.json na mesma pasta do catalogo, gerado pelo indice do 015 a partir das
+// categorias do site (Fim de Ano, Casual, Eventos, Office Look, Wedding e Outlet), na ordem de cada categoria. So ids numericos; chave fora da lista
+// e descartada. Falha fechada: qualquer problema = null (os chips de Ocasioes e Outlet nao aparecem; o resto da busca segue igual).
+var TG_OC_CHAVES = ['fim_de_ano', 'casual', 'eventos', 'office_look', 'wedding', 'outlet'];
+var TG_OC_MAX_IDS = 3000;
+function urlOcasioes(urlCatalogo) {
+  if (typeof urlCatalogo !== 'string' || !TG_ESG_ARQUIVO.test(urlCatalogo)) { return null; }
+  return urlCatalogo.replace(TG_ESG_ARQUIVO, '/search_ocasioes.min.json');
+}
+function validarOcasioes(d) {
+  var out = {}, algum = false, i, j, k, l, ids, vistos;
+  if (!d || typeof d !== 'object' || d.v !== 1 || !d.ocasioes || typeof d.ocasioes !== 'object' || Array.isArray(d.ocasioes)) { return null; }
+  for (i = 0; i < TG_OC_CHAVES.length; i++) {
+    k = TG_OC_CHAVES[i];
+    l = Object.prototype.hasOwnProperty.call(d.ocasioes, k) ? d.ocasioes[k] : null;
+    if (!Array.isArray(l)) { continue; }
+    ids = []; vistos = {};
+    for (j = 0; j < l.length && ids.length < TG_OC_MAX_IDS; j++) {
+      if (typeof l[j] === 'number' && l[j] > 0 && Math.floor(l[j]) === l[j] && !vistos[l[j]]) { vistos[l[j]] = 1; ids.push(l[j]); }
+    }
+    if (ids.length) { out[k] = ids; algum = true; }
+  }
+  return algum ? out : null;
+}
+// Nunca lanca. Devolve a promessa de { chave: [ids] } ou null.
+function carregarOcasioes(url, timeoutMs) {
+  var ctl, tm;
+  try {
+    if (!url || typeof fetch !== 'function' || typeof AbortController !== 'function') { return Promise.resolve(null); }
+    ctl = new AbortController();
+    tm = setTimeout(function () { ctl.abort(); }, timeoutMs || TG_CAT_TIMEOUT_MS);
+    return fetch(url, { cache: 'no-cache', credentials: 'omit', signal: ctl.signal }).then(function (r) {
+      if (!r || !r.ok || r.status !== 200) { clearTimeout(tm); return null; }
+      return r.text().then(function (txt) {
+        clearTimeout(tm);
+        if (txt.length > 512 * 1024) { return null; }
+        try { return validarOcasioes(JSON.parse(txt)); } catch (e) { return null; }
+      });
+    })['catch'](function () { clearTimeout(tm); return null; });
+  } catch (e) { return Promise.resolve(null); }
+}
+
 // Nunca lanca. Devolve { itens } ou { motivo }: cat_rede, cat_timeout, cat_http, cat_json, cat_formato, cat_poucos.
 // "validar" (opcional): quem valida e limpa a lista (padrao: validarCatalogo; os esgotados usam validarEsgotados).
 function carregarCatalogo(url, timeoutMs, validar) {
@@ -2828,6 +3046,9 @@ var TG_COR_TONS = [
   [['azul-marinho', 'marinho'], '#18284d'], [['azul-royal', 'azul-turquesa', 'turquesa'], '#1c7fc2'], [['azul-jeans', 'jeans'], '#4a6a94'],
   [['petroleo'], '#1d4b57'], [['roxo', 'roxa', 'uva'], '#6a3f93'], [['lilas', 'lavanda'], '#b9a4d6']
 ];
+// v17 (Danilo, 01/12): estampas no filtro de cor, com a bolinha mostrando a textura (Animal Print = recorte do print enviado pelo Danilo, 48 px).
+// So imagem embutida no proprio codigo (data:image/jpeg;base64), nunca endereco de fora.
+var TG_COR_ESTAMPAS = [['animal-print', 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/4gHYSUNDX1BST0ZJTEUAAQEAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AABAAEAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFlaAAABKAAAABRiWFlaAAABPAAAABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAAAChjcHJ0AAABjAAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAAAAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBhcmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAcAEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADb/2wBDAAkGBwgHBgkIBwgKCgkLDRYPDQwMDRsUFRAWIB0iIiAdHx8kKDQsJCYxJx8fLT0tMTU3Ojo6Iys/RD84QzQ5Ojf/2wBDAQoKCg0MDRoPDxo3JR8lNzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzf/wAARCAAwADADASIAAhEBAxEB/8QAGgABAQEBAAMAAAAAAAAAAAAABQYDBAECB//EADEQAAEDAwIEAwUJAAAAAAAAAAECAwQABRESIQYTQXEiMWEUQoGR8BYkJjIzUrHB8f/EABgBAQEBAQEAAAAAAAAAAAAAAAIDAQAE/8QAHhEAAgMBAAIDAAAAAAAAAAAAAQIAERIhAzFRUmH/2gAMAwEAAhEDEQA/APmDrzjA5ZkFRznDZwO+1Y+0kHVjK/3Hc1kWH0K0qaWDnH5aQtFolTJSR7Mstg+I4xgVlgC5TpNR7hG4SJSVwXWQ5GyVKWenpVG9wzAccadKEpSnc6fI0LKfcsERqNFZQt0749D1PxyKnrlfbhISlp90t591BIyO1efLMbXktoKKbso+Joki5LRDtC21NI3cGsDt386l02mfzhELZWrPh0/XrXVEhSYjiJElclrmJ1JLad1Dudq6ftFNYdUISUN7bqwFr+JqihlFDsDZbpmLvFc506kQYiTnIKmiSPmawdv18ez975KT0aQlG3cDNUvEfDzECGqS1qKicqIGw+iajS2FqGkkknbJpIEYWBMbQNEx2xQBIW5JuUx4ZT4SF+JX90ZOjGJJW2lpWysalDGKZtMF6LNYkSHCE7evSl33LZdpXKS4RIJ3UnrQ3lvyILawiVPXPiRoBZKtGxcJ3+QpOdwh7NbkyYJVlQ8SVKyRt6UpGtUGADMUSktDKdZ27172TiuFcHjFKtC9eE6/eqZ8h9oPUYT7SWuvFpWl1l2Esas41YwB/tFR7nbC4VKY5ROOhIpTiuGZSA+2kFQ2ASNgKARYZy1oRySFL8s1RAmfiTfQaK32+MPR2m4LniBJKxtttRVmE0zUrt4KnRvnpWE+3PwZPIdT4/PAqlspYttuQtx5IcWCpSR5+gpGkWh2cLZuzxxbfEyoLEXXiQn9YJ8u1T1qjLlzW22VLSvOyh0pl6LCushDbC1IcV5qWMDPT+a65H4bPIjBhT4Tu8ckg+goqcrlR2Iizonk/9k=', '#7a5a3a']];
 
 var TG_CSS_BASE = [
   '.tg-busca-oculto,#tg-busca-overlay.tg-busca-oculto{display:none!important}',
@@ -3236,6 +3457,9 @@ function tgCssCores() {
     nomes = TG_COR_TONS[i][0];
     for (j = 0; j < nomes.length; j++) { out.push('.tg-busca-bolinha[data-cor="' + nomes[j] + '"]{background:' + TG_COR_TONS[i][1] + '}'); }
   }
+  for (i = 0; i < TG_COR_ESTAMPAS.length; i++) {
+    if (/^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(TG_COR_ESTAMPAS[i][1])) { out.push('.tg-busca-bolinha[data-cor="' + TG_COR_ESTAMPAS[i][0] + '"]{background:' + TG_COR_ESTAMPAS[i][2] + ' url("' + TG_COR_ESTAMPAS[i][1] + '") center/cover}'); }
+  }
   return out;
 }
 
@@ -3245,7 +3469,50 @@ function tgCssVars() {
   return out + '}';
 }
 
-var TG_CSS = [tgCssVars()].concat(TG_CSS_BASE, TG_CSS_OVERLAY, TG_CSS_CARD, tgCssCores(), TG_CSS_PAGINA, TG_CSS_NOME_1L).join('\n');
+// v17 (Danilo, 01/12): "Primeira vez no site?" (botao flutuante no canto, como o do WhatsApp, e cartao que sobe com animacao) e a pagina de Ocasioes.
+var TG_CSS_BV = [
+  '.tg-busca-bv-botao{position:fixed;right:16px;bottom:calc(18px + env(safe-area-inset-bottom,0px));z-index:3;display:inline-flex;align-items:center;gap:8px;min-height:44px;margin:0;padding:0 18px 0 14px;border:0;border-radius:999px;background:var(--tgb-cor-texto);color:var(--tgb-cor-fundo);font:inherit;font-size:12.5px;letter-spacing:.02em;box-shadow:0 8px 24px rgba(0,0,0,.18);cursor:pointer;animation:tgbBvEntra .42s cubic-bezier(.2,.8,.2,1) both}',
+  '.tg-busca-bv-botao-ico{width:18px;height:18px;flex:0 0 auto}',
+  '.tg-busca-bv-fundo{display:none;position:fixed;top:0;right:0;bottom:0;left:0;z-index:3;background:rgba(0,0,0,.22)}',
+  '.tg-busca-bv-card{display:none;position:fixed;left:12px;right:12px;bottom:calc(76px + env(safe-area-inset-bottom,0px));z-index:4;max-width:420px;margin:0 0 0 auto;padding:18px 18px 16px;border:1px solid var(--tgb-cor-borda);border-radius:14px;background:var(--tgb-cor-fundo);color:var(--tgb-cor-texto);box-shadow:0 18px 48px rgba(0,0,0,.2);transform-origin:100% 100%}',
+  '.tg-busca-bv-aberto .tg-busca-bv-fundo{display:block;animation:tgbBvFundo .22s ease both}',
+  '.tg-busca-bv-aberto .tg-busca-bv-card{display:block;animation:tgbBvSobe .28s cubic-bezier(.2,.8,.2,1) both}',
+  '.tg-busca-bv-saindo .tg-busca-bv-fundo{animation:tgbBvFundoSai .2s ease both}',
+  '.tg-busca-bv-saindo .tg-busca-bv-card{animation:tgbBvDesce .2s ease-in both}',
+  '.tg-busca-bv-topo{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 6px}',
+  '.tg-busca-bv-titulo{margin:0;font-size:15px;font-weight:600;letter-spacing:.01em}',
+  '.tg-busca-bv-fechar{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;margin:-8px -8px -8px 0;padding:0;border:0;background:none;color:var(--tgb-cor-texto);font-size:24px;line-height:1;cursor:pointer}',
+  '.tg-busca-bv-lista{list-style:none;margin:0;padding:0}',
+  '.tg-busca-bv-linha{display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--tgb-cor-borda);font-size:13px;line-height:1.4}',
+  '.tg-busca-bv-linha:last-child{border-bottom:0}',
+  '.tg-busca-bv-ico{display:inline-flex;color:var(--tgb-cor-texto)}',
+  '.tg-busca-bv-ico svg{width:20px;height:20px}',
+  '.tg-busca-bv-txt strong{font-weight:600}',
+  '.tg-busca-bv-cupom{font-weight:600;letter-spacing:.04em}',
+  '.tg-busca-bv-copiar{min-height:32px;margin:0;padding:0 12px;border:1px solid var(--tgb-cor-texto);border-radius:4px;background:var(--tgb-cor-fundo);color:var(--tgb-cor-texto);font:inherit;font-size:11px;letter-spacing:.06em;text-transform:uppercase;cursor:pointer;white-space:nowrap;transition:background .15s,color .15s}',
+  '.tg-busca-bv-copiar.tg-busca-bv-copiado{background:var(--tgb-cor-texto);color:var(--tgb-cor-fundo)}',
+  '.tg-busca-bv-duvida{margin:6px 0 0;padding:14px 0 0;border-top:1px solid var(--tgb-cor-borda)}',
+  '.tg-busca-bv-duvida-txt{margin:0 0 10px;font-size:13px;line-height:1.45}',
+  '.tg-busca-bv-whats{display:flex;align-items:center;justify-content:center;gap:10px;min-height:44px;padding:0 16px;border:1px solid var(--tgb-cor-texto);border-radius:4px;background:var(--tgb-cor-fundo);color:var(--tgb-cor-texto);font-size:12px;letter-spacing:.08em;text-transform:uppercase;text-decoration:none}',
+  '.tg-busca-ico-whats{width:18px;height:18px;flex:0 0 auto;fill:currentColor}',
+  'svg.tg-busca-ico-whats[viewBox]{fill:none}',
+  '@keyframes tgbBvEntra{from{opacity:0;transform:translateY(14px) scale(.94)}to{opacity:1;transform:none}}',
+  '@keyframes tgbBvSobe{from{opacity:0;transform:translateY(16px) scale(.97)}to{opacity:1;transform:none}}',
+  '@keyframes tgbBvDesce{from{opacity:1;transform:none}to{opacity:0;transform:translateY(12px) scale(.98)}}',
+  '@keyframes tgbBvFundo{from{opacity:0}to{opacity:1}}',
+  '@keyframes tgbBvFundoSai{from{opacity:1}to{opacity:0}}',
+  '@media (prefers-reduced-motion:reduce){.tg-busca-bv-botao,.tg-busca-bv-aberto .tg-busca-bv-card,.tg-busca-bv-aberto .tg-busca-bv-fundo,.tg-busca-bv-saindo .tg-busca-bv-card,.tg-busca-bv-saindo .tg-busca-bv-fundo{animation:none}}',
+  // pagina de Ocasioes (celular): cada ocasiao com titulo, frase e o carrossel da busca inicial
+  '.tg-busca-oc-hub{padding:0 12px 40px}',
+  '.tg-busca-oc-hub .tg-busca-voce{margin-bottom:4px}',
+  '.tg-busca-oc-intro{margin:0 0 8px;font-size:13px;color:var(--tgb-cor-texto-suave)}',
+  '.tg-busca-oc-frase{margin:-6px 0 14px;font-size:13px;line-height:1.45;color:var(--tgb-cor-texto-suave)}',
+  // Animal Print no menu de cores (3 colunas estreitas): o nome quebra em 2 linhas em vez de cortar
+  '.tg-busca-menu.tg-busca-menu-cores button:has(.tg-busca-bolinha[data-cor="animal-print"])>span:last-child{white-space:normal;overflow:visible;line-height:1.2}',
+  '.tg-busca-oc-cab-frase{margin:2px 0 12px;font-size:13px;line-height:1.45;color:var(--tgb-cor-texto-suave)}'
+];
+
+var TG_CSS = [tgCssVars()].concat(TG_CSS_BASE, TG_CSS_OVERLAY, TG_CSS_CARD, tgCssCores(), TG_CSS_PAGINA, TG_CSS_BV, TG_CSS_NOME_1L).join('\n');
 
 function injetarEstilos() {
   if (document.getElementById('tg-busca-estilos')) { return; }
@@ -4820,30 +5087,10 @@ function tgAttr(no, obj) {
 // Reserva para o bloco da IA (dez/jan): contêiner vazio e escondido, sem conteudo e sem efeito.
 function tgConselheira() { return el('div', { id: 'tg-busca-conselheira', 'class': 'tg-busca-oculto', 'aria-hidden': 'true' }); }
 
-// ---------------------------------------------------------------- buscas recentes (localStorage; tudo opcional, nunca lanca)
-function tgRecLer() {
-  var out = [], bruto, lista, i;
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) { return out; }
-    bruto = window.localStorage.getItem(TG_REC_CHAVE);
-    lista = bruto ? JSON.parse(bruto) : [];
-    if (!Array.isArray(lista)) { return out; }
-    for (i = 0; i < lista.length && out.length < TG_REC_MAX; i++) {
-      if (typeof lista[i] === 'string' && lista[i].trim() && lista[i].length <= 60) { out.push(lista[i].trim()); }
-    }
-  } catch (e) {}
-  return out;
-}
-function tgRecSalvar(q) {
-  var v = String(q == null ? '' : q).trim(), lista, i, out;
-  try {
-    if (typeof window === 'undefined' || !window.localStorage || v.length < TG_AC_MIN || v.length > 60) { return; }
-    lista = tgRecLer();
-    out = [v];
-    for (i = 0; i < lista.length && out.length < TG_REC_MAX; i++) { if (lista[i].toLowerCase() !== v.toLowerCase()) { out.push(lista[i]); } }
-    window.localStorage.setItem(TG_REC_CHAVE, JSON.stringify(out));
-  } catch (e) {}
-}
+// ---------------------------------------------------------------- buscas recentes: removidas (v17, Danilo 01/12)
+// A busca nao guarda mais o que foi digitado; a lista antiga que ficou no aparelho e apagada na primeira busca.
+function tgRecLer() { return []; }
+function tgRecSalvar() { tgRecLimpar(); }
 function tgRecLimpar() { try { window.localStorage.removeItem(TG_REC_CHAVE); } catch (e) {} }
 
 // ---------------------------------------------------------------- chips "Em alta" (lista vem do motor: TG_CHIPS_EM_ALTA)
@@ -5323,7 +5570,33 @@ function tgTapeteChipConj(chipsUl) {
   a.setAttribute('data-tg-chip', 'conjuntos');
   a.addEventListener('click', function () { try { tgMedirOrigem('chip:conjuntos'); emitir('tg_busca_chip', { reason: 'conjuntos' }); } catch (e) {} });
   li = el('li', null, [a]);
-  chipsUl.insertBefore(li, chipsUl.lastChild || null);
+  chipsUl.insertBefore(li, tgChipAntesDe(chipsUl));
+}
+// v17: onde entra um chip novo no Em alta: antes de Ocasioes (se ja estiver la) ou antes de Novidades (o ultimo)
+function tgChipAntesDe(chipsUl) {
+  var oc = chipsUl.querySelector('[data-tg-chip="ocasioes"]');
+  return oc && oc.parentNode ? oc.parentNode : (chipsUl.lastChild || null);
+}
+// v17 (Danilo, 01/12): chips Ocasioes e Outlet no Em alta, so com as ocasioes do site no ar (arquivo search_ocasioes). Ocasioes abre a pagina das
+// ocasioes; Outlet abre a lista do Outlet na ordem da categoria. Entram antes de Novidades (Conjuntos, se vier, fica antes deles).
+function tgAcChipsOcasioes(chipsUl, origem) {
+  if (!chipsUl || typeof obterOcasioes !== 'function') { return; }
+  obterOcasioes().then(function (d) {
+    var nov, itens = [], i;
+    try {
+      if (!d || !chipsUl.parentNode || chipsUl.querySelector('[data-tg-chip="ocasioes"]')) { return; }
+      if (TG_OCASIOES_SITE.some(function (o) { return d[o.id]; })) { itens.push(['ocasioes', TG_OC_HUB_ROTULO, urlBusca(TG_OC_HUB_ROTULO)]); }
+      if (d.outlet) { itens.push(['outlet', TG_OC_OUTLET.rotulo, urlBusca(TG_OC_OUTLET.rotulo) + '&tg_cat=ocasiao:outlet']); }
+      nov = chipsUl.lastChild || null;
+      for (i = 0; i < itens.length; i++) {
+        (function (id, rot, href) {
+          var a = el('a', { 'class': 'tg-busca-chip', href: href, 'data-tg-chip': id }, [rot]);
+          a.addEventListener('click', function () { try { tgMedirOrigem('chip:' + origem + ':' + rot); emitir('tg_busca_chip', { reason: origem + ':' + rot }); tgAcBuscando(); } catch (e) {} });
+          chipsUl.insertBefore(el('li', null, [a]), nov);
+        })(itens[i][0], itens[i][1], itens[i][2]);
+      }
+    } catch (e) {}
+  }, function () {});
 }
 function tgTapetePreencher(holder, cat, chipsUl) {
   var esq, pConj;
@@ -5377,25 +5650,16 @@ function tgTapetePreencher(holder, cat, chipsUl) {
   } catch (e) {}
 }
 
-// Campo vazio: chips "Em alta" e buscas recentes (ou uma dica, se nao houver nada para mostrar).
+// Campo vazio: chips "Em alta" (com Ocasioes e Outlet) e o tapete. v17: sem buscas recentes (Danilo, 01/12).
 function tgAcVazio(caixa) {
-  var chips = tgChipsLista('overlay', 'tg-busca-chips-emalta'), rec = tgRecLer(), lis = [], i, limpar, topo, holder;
+  var chips = tgChipsLista('overlay', 'tg-busca-chips-emalta'), rec = [], holder;
   tgAcLimpar(caixa);
-  // buscas recentes no topo (no maximo 3), antes de Em alta e do tapete: quem volta para comparar acha a busca de ontem sem rolar
-  if (rec.length) {
-    limpar = el('button', { type: 'button', 'class': 'tg-busca-limpar' }, ['Limpar']);
-    limpar.addEventListener('click', function () { tgRecLimpar(); tgAcVazio(caixa); });
-    topo = el('div', { 'class': 'tg-busca-secao-titulo tg-busca-recentes-topo' }, [el('span', null, ['Buscas recentes']), limpar]);
-    caixa.appendChild(topo);
-    for (i = 0; i < rec.length && i < 3; i++) {
-      lis.push(el('li', null, [el('a', { 'class': 'tg-busca-termo', href: urlBusca(rec[i]) }, [el('span', { 'class': 'tg-busca-ico-lupa', 'aria-hidden': 'true' }), el('span', { 'class': 'tg-busca-termo-texto' }, [rec[i]])])]));
-    }
-    caixa.appendChild(el('ul', { 'class': 'tg-busca-recentes' }, lis));
-  }
   if (chips) {
     caixa.appendChild(el('div', { 'class': 'tg-busca-secao-titulo' }, ['Em alta']));
     caixa.appendChild(chips);
+    tgAcChipsOcasioes(chips, 'overlay');
   }
+  tgBvArmar();
   if (chips) { chips.addEventListener('click', function (ev) { try { if (ev.target && ev.target.closest && ev.target.closest('a.tg-busca-chip')) { tgAcBuscando(); } } catch (e) {} }); }
   holder = el('div', { 'class': 'tg-busca-tapete' }, [tgTapeteEsqueleto()]);
   caixa.appendChild(holder);
@@ -5404,6 +5668,85 @@ function tgAcVazio(caixa) {
   try { if (typeof obterCatalogo === 'function') { obterCatalogo().then(function (cat) { if (cat) { tgTapetePreencher(holder, cat, chips); } })['catch'](function () {}); } } catch (e) {}
   if (!chips && !rec.length) { caixa.appendChild(el('div', { 'class': 'tg-busca-banner' }, ['Digite o tipo da peça, o nome ou a cor.'])); }
   caixa.classList.remove('tg-busca-oculto');
+}
+
+// ---------------------------------------------------------------- "Primeira vez no site?" (so celular; v17, Danilo 01/12)
+// Botao flutuante (como o do WhatsApp) na tela inicial da busca. Aparece depois de TG_BV_ESPERA_MS com a busca aberta e o campo vazio, ou quando a
+// cliente rola ate a faixa de Calcas. Ao tocar, abre o cartao com cupom (Copiar), Pix, entrega e o contato com as especialistas. Fecha no x ou
+// tocando fora do cartao. Depois de aparecer uma vez, nas proximas aberturas da busca (mesma visita) ele ja esta la. Some enquanto ha texto no campo.
+var TG_BV_ESPERA_MS = 10000;
+var TG_BV_CHAVE = 'tg_busca_bv';
+var tgBv = null;
+function tgBvJaVisto() { try { return window.sessionStorage.getItem(TG_BV_CHAVE) === '1'; } catch (e) { return false; } }
+function tgBvMontar() {
+  var botao, fechar, card, fundo, raiz, c;
+  if (tgBv || !tgOv || !tgOv.raiz) { return tgBv; }
+  c = tgBoasVindasConteudo('celular');
+  botao = el('button', { type: 'button', 'class': 'tg-busca-bv-botao', 'aria-expanded': 'false' }, [tgIcone('presente', 'tg-busca-bv-botao-ico'), el('span', null, ['Primeira vez no site?'])]);
+  fechar = el('button', { type: 'button', 'class': 'tg-busca-bv-fechar', 'aria-label': 'Fechar' }, [el('span', { 'aria-hidden': 'true' }, ['×'])]);
+  card = el('div', { 'class': 'tg-busca-bv-card', role: 'dialog', 'aria-label': 'Primeira vez no site?' }, [
+    el('div', { 'class': 'tg-busca-bv-topo' }, [el('p', { 'class': 'tg-busca-bv-titulo' }, ['Primeira vez no site?']), fechar]),
+    c.lista, c.duvida
+  ]);
+  fundo = el('div', { 'class': 'tg-busca-bv-fundo', 'aria-hidden': 'true' });
+  raiz = el('div', { 'class': 'tg-busca-bv tg-busca-oculto' }, [fundo, card, botao]);
+  tgBv = { raiz: raiz, botao: botao, card: card, visivel: false, aberto: false, timer: 0, medir: c.medir };
+  botao.addEventListener('click', function () { try { if (tgBv.aberto) { tgBvFecharCard(); } else { tgBvAbrirCard(); } } catch (e) {} });
+  fechar.addEventListener('click', function () { try { tgBvFecharCard(); tgBv.medir('fechar'); } catch (e) {} });
+  fundo.addEventListener('click', function () { try { tgBvFecharCard(); tgBv.medir('fechar_fora'); } catch (e) {} });
+  tgOv.raiz.appendChild(raiz);
+  // rolar ate a faixa de Calcas tambem mostra o botao
+  try {
+    tgOv.corpo.addEventListener('scroll', function () {
+      var s;
+      try {
+        if (!tgBv || tgBv.visivel || !tgOv || !tgOv.aberto || tgOv.campo.value.trim()) { return; }
+        s = tgOv.corpo.querySelector('.tg-busca-tapete [data-secao="calcas"]');
+        if (s && s.getBoundingClientRect().top < (window.innerHeight || 0) * 0.85) { tgBvMostrar('rolagem'); }
+      } catch (e) {}
+    }, { passive: true });
+  } catch (e) {}
+  return tgBv;
+}
+function tgBvMostrar(motivo) {
+  if (!tgBv || tgBv.visivel || !tgOv || !tgOv.aberto || tgOv.campo.value.trim()) { return; }
+  tgBv.visivel = true;
+  tgBv.raiz.classList.remove('tg-busca-oculto');
+  try { window.sessionStorage.setItem(TG_BV_CHAVE, '1'); } catch (e) {}
+  tgBv.medir('mostrou:' + motivo);
+}
+function tgBvEsconder() {
+  if (!tgBv) { return; }
+  clearTimeout(tgBv.timer);
+  if (tgBv.aberto) { tgBvFecharCard(true); }
+  tgBv.visivel = false;
+  tgBv.raiz.classList.add('tg-busca-oculto');
+}
+function tgBvAbrirCard() {
+  if (!tgBv || tgBv.aberto) { return; }
+  tgBv.aberto = true;
+  tgBv.raiz.classList.remove('tg-busca-bv-saindo');
+  tgBv.raiz.classList.add('tg-busca-bv-aberto');
+  tgBv.botao.setAttribute('aria-expanded', 'true');
+  try { tgBv.medir('abrir'); } catch (e) {}
+}
+function tgBvFecharCard(ja) {
+  if (!tgBv || !tgBv.aberto) { return; }
+  tgBv.aberto = false;
+  tgBv.botao.setAttribute('aria-expanded', 'false');
+  if (ja || tgPgSemMovimento()) { tgBv.raiz.classList.remove('tg-busca-bv-aberto'); return; }
+  tgBv.raiz.classList.add('tg-busca-bv-saindo');
+  setTimeout(function () { try { if (!tgBv.aberto) { tgBv.raiz.classList.remove('tg-busca-bv-aberto'); } tgBv.raiz.classList.remove('tg-busca-bv-saindo'); } catch (e) {} }, 220);
+}
+// Chamada a cada tela inicial (campo vazio) e a cada abertura da busca: conta os 10 s (ou mostra na hora, se ja apareceu nesta visita).
+function tgBvArmar() {
+  try {
+    if (!tgOv || !tgBvMontar()) { return; }
+    clearTimeout(tgBv.timer);
+    if (!tgOv.aberto) { return; }
+    if (tgBvJaVisto()) { tgBvMostrar('visita'); return; }
+    tgBv.timer = setTimeout(function () { try { tgBvMostrar('tempo'); } catch (e) {} }, TG_BV_ESPERA_MS);
+  } catch (e) {}
 }
 
 // Texto para leitor de tela: quantas pecas apareceram (o resto da lista nao e lido a cada letra).
@@ -5423,6 +5766,7 @@ function tgAcCorrigiu(consulta, sugerido) {
 function tgAcDesenhar(pegarCaixa, input, consulta) {
   var existente, caixa;
   if (tgOv && consulta.length >= TG_AC_MIN) { tgOv.vazioPronto = false; }
+  if (consulta.length) { try { tgBvEsconder(); } catch (e) {} }
   if (consulta.length < TG_AC_MIN) {
     caixa = pegarCaixa();
     if (caixa && tgOv && caixa === tgOv.caixa) { tgAcVazio(caixa); tgAcStatus(''); return; }
@@ -5556,7 +5900,7 @@ function tgOvMontar() {
   raiz.addEventListener('keydown', function (ev) {
     var f, ini, fim;
     try {
-      if (ev.key === 'Escape') { tgOvFechar(); return; }
+      if (ev.key === 'Escape') { if (tgBv && tgBv.aberto) { tgBvFecharCard(); return; } tgOvFechar(); return; }
       if (ev.key !== 'Tab') { return; }
       f = tgOvFocaveis();
       if (!f.length) { return; }
@@ -5585,6 +5929,7 @@ function tgOvAbrir(valor, nativo) {
   if (!ja) { tgHistAbrir('busca', function () { try { tgOvFechar(true); } catch (e) {} }); }
   if (!ja && !tgOv.campo.value.trim() && tgOv.vazioPronto && tgOv.caixa.querySelector('.tg-busca-tapete .tg-busca-hc:not(.tg-busca-hc-esq)')) {
     tgOvVitrineVista();
+    tgBvArmar();
   } else {
     try { tgOv.atualizar(true); } catch (e) { dbg('overlay', e); }
   }
@@ -5612,6 +5957,7 @@ function tgOvFechar(peloVoltar) {
   var nav, fechar;
   if (!tgOv || !tgOv.aberto) { return; }
   tgOv.aberto = false;
+  try { if (tgBv) { clearTimeout(tgBv.timer); tgBvFecharCard(true); } } catch (e) {}
   try { tgTempoFim('busca', peloVoltar ? 'voltar' : 'fechou'); } catch (e) {}
   if (!peloVoltar) { tgHistFechar('busca'); }
   tgOv.raiz.classList.add('tg-busca-oculto');
@@ -5771,6 +6117,7 @@ function tgCorSlug(cor) {
     if (!tgCorConhecidas) {
       tgCorConhecidas = {};
       for (i = 0; i < TG_COR_TONS.length; i++) { for (j = 0; j < TG_COR_TONS[i][0].length; j++) { tgCorConhecidas[TG_COR_TONS[i][0][j]] = 1; } }
+      if (typeof TG_COR_ESTAMPAS !== 'undefined') { for (i = 0; i < TG_COR_ESTAMPAS.length; i++) { tgCorConhecidas[TG_COR_ESTAMPAS[i][0]] = 1; } } // v17: Animal Print
     }
     if (tgCorConhecidas[s] !== 1) { return 'outro'; }
   }
@@ -6591,7 +6938,7 @@ function tgPgMontar(q, cat, res) {
   if (!destino) { return false; }
   destaque = res.tamanho && res.tamanho.aplicado ? res.tamanho.aceitos : null;
   mapa = tgGruposCores(itens);
-  est = { ordem: 'relevancia', tamanhos: [], cores: [], base: '', grupo: '', chip: '', novidades: false, handles: null, um: false, mostrados: 0, atual: itens };
+  est = { ordem: 'relevancia', tamanhos: [], cores: [], base: '', grupo: '', chip: '', ocGrupo: '', novidades: false, handles: null, um: false, mostrados: 0, atual: itens };
   grade = el('div', { 'class': 'tg-busca-grade' });
   mais = el('button', { type: 'button', 'class': 'tg-busca-mais tg-busca-oculto' }, ['Ver mais']);
   verNov = el('a', { 'class': 'tg-busca-mais tg-busca-ver-nov tg-busca-oculto', href: typeof TG_NOVIDADES_CATEGORIA === 'string' ? TG_NOVIDADES_CATEGORIA : '/novidades/' }, ['Ver Novidades']);
@@ -6600,6 +6947,11 @@ function tgPgMontar(q, cat, res) {
   var contador = el('p', { 'class': 'tg-busca-contador', role: 'status', 'aria-live': 'polite' }); // QA 5.1 (25/11)
   var fortesIds = tgPgFortes(itens, res);
   var tamDigitado = null, idsDaBusca = [];
+  // v17: pagina de uma ocasiao do site (Fim de Ano, Casual...) ou do Outlet: a lista-base fica fixa (tg_cat=ocasiao:<id>), na ordem da categoria,
+  // e os chips viram os grupos de peca dentro dela (Vestidos, Blusas, Calcas...)
+  var ocId = res.ocasiao || '', baseFixa = ocId ? 'ocasiao:' + ocId : '', ocInfo = ocId && typeof tgOcasiaoInfo === 'function' ? tgOcasiaoInfo(ocId) : null;
+  var fraseOc = el('p', { 'class': 'tg-busca-oc-cab-frase tg-busca-oculto' });
+  if (ocInfo && ocInfo.frase) { tgTexto(fraseOc, ocInfo.frase); fraseOc.classList.remove('tg-busca-oculto'); }
   vazio = el('div', { 'class': 'tg-busca-vazio tg-busca-oculto', role: 'status' });
 
   // lista-base: a da busca da URL, ou a do chip de categoria/ocasiao escolhido
@@ -6621,6 +6973,8 @@ function tgPgMontar(q, cat, res) {
     try {
       if (est.base === 'regra:wedding' || est.base === 'regra:madrinhas') {
         r = { results: typeof tgSelecaoVestidos === 'function' ? tgSelecaoVestidos(cat, est.base === 'regra:wedding' ? 'wedding' : 'madrinhas') : [] };
+      } else if (typeof tgOcasiaoDaConsulta === 'function' && tgOcasiaoDaConsulta(est.base)) {
+        r = { results: tgItensDaOcasiao(cat, tgOcDadosAgora(), tgOcasiaoDaConsulta(est.base)) };
       } else { r = runSearch(est.base, cat, TG_PG_LIMITE); }
       for (j = 0; j < r.results.length; j++) { if (urlProduto(r.results[j].s) && precoFinal(r.results[j])) { lista.push(r.results[j]); } }
     } catch (e) {}
@@ -6650,7 +7004,21 @@ function tgPgMontar(q, cat, res) {
     return tgPgOpcoesTamanho().map(function (o) { return { valor: o.valor, rotulo: o.rotulo, desligado: !tgPgFiltrar(base, [o.valor], []).length }; });
   }
   // Novidades (filtro exclusivo, so combina com Tamanho e Cor): na ordem da categoria Novidades
-  function lista() { return tamDigitadoPrimeiro(tgPgOrdenar(tgPgFiltrar(soNovidades(baseItens()), est.tamanhos, est.cores), est.novidades ? 'lancamentos' : est.ordem, est.handles)); }
+  function lista() { return tamDigitadoPrimeiro(tgPgOrdenar(tgPgFiltrar(soOcGrupo(soNovidades(baseItens())), est.tamanhos, est.cores), est.novidades ? 'lancamentos' : est.ordem, est.handles)); }
+  // v17: grupo de peca dentro da ocasiao/Outlet ('outras' = o que nao e vestido, blusa nem calca)
+  function soOcGrupo(l) {
+    if (!est.ocGrupo || typeof tgGrupoDoItem !== 'function') { return l; }
+    return l.filter(function (it) { var g = tgGrupoDoItem(it) || 'outras'; return g === est.ocGrupo; });
+  }
+  function ocGrupos() {
+    var cont = {}, out = [], l = baseItens(), j, g, ordemG = ['vestidos', 'blusas', 'calcas', 'outras'];
+    if (typeof tgGrupoDoItem !== 'function') { return out; }
+    for (j = 0; j < l.length; j++) { g = tgGrupoDoItem(l[j]) || 'outras'; cont[g] = (cont[g] || 0) + 1; }
+    for (j = 0; j < ordemG.length; j++) {
+      if ((cont[ordemG[j]] || 0) >= 3) { out.push({ id: ordemG[j], rotulo: ordemG[j] === 'outras' ? 'Outras peças' : TG_GRUPOS[ordemG[j]].rotulo }); }
+    }
+    return out.length > 1 ? out : [];
+  }
   // 30/11 (Danilo): "vestido m" vira o filtro M / 40, mas a lista comeca pelo M digitado; o 40 vem depois. So na ordem Relevancia, com o filtro
   // de tamanho ainda igual ao da busca e sem chip: os acertos de verdade continuam na frente das parecidas.
   function tamDigitadoPrimeiro(l) {
@@ -6705,6 +7073,7 @@ function tgPgMontar(q, cat, res) {
       rot = tituloCaso(q);
       ocas = typeof TG_CHIPS_OCASIAO !== 'undefined' && Array.isArray(TG_CHIPS_OCASIAO) ? TG_CHIPS_OCASIAO : [];
       for (j = 0; j < ocas.length; j++) { if (ocas[j] && ocas[j].consulta === est.base) { rot = ocas[j].rotulo; } }
+      if (est.ocGrupo) { rot += ' · ' + (est.ocGrupo === 'outras' ? 'Outras peças' : TG_GRUPOS[est.ocGrupo].rotulo); }
     } else if (res.intencao && res.intencao.aplicado !== false && res.intencao.titulo) { rot = res.intencao.titulo; // QA 1.5 (25/11)
     } else if (grupoQ && normalizeText(q).split(' ').length === 1) { rot = TG_GRUPOS[grupoQ].rotulo; } else { rot = tituloCaso(res.ignoradas && res.consultaUsada ? res.consultaUsada : q); }
     // titulo da ordenacao (Danilo, 24/11): "Lançamentos em Vestidos", "Melhores Ofertas em Vestidos"; Novidades: "Novidades em Vestidos"
@@ -6791,10 +7160,10 @@ function tgPgMontar(q, cat, res) {
     return out;
   }
   function urlGravar() {
-    var sp, qs, ks = ['tg_cat', 'tg_tam', 'tg_cor', 'tg_ord', 'tg_nov', 'tg_gr', 'tg_ch'], vs, j;
+    var sp, qs, ks = ['tg_cat', 'tg_tam', 'tg_cor', 'tg_ord', 'tg_nov', 'tg_gr', 'tg_ch', 'tg_ocg'], vs, j;
     try {
       sp = new URLSearchParams(window.location.search);
-      vs = [est.base || '', est.tamanhos.join(','), est.cores.join(','), est.ordem !== 'relevancia' ? est.ordem : '', est.novidades ? '1' : '', est.grupo || '', est.chip || ''];
+      vs = [est.base || '', est.tamanhos.join(','), est.cores.join(','), est.ordem !== 'relevancia' ? est.ordem : '', est.novidades ? '1' : '', est.grupo || '', est.chip || '', est.ocGrupo || ''];
       for (j = 0; j < ks.length; j++) { if (vs[j]) { sp.set(ks[j], vs[j]); } else { sp['delete'](ks[j]); } }
       qs = sp.toString().replace(/%2C/gi, ',');
       window.history.replaceState(window.history.state, '', window.location.pathname + (qs ? '?' + qs : '') + (window.location.hash || ''));
@@ -6825,6 +7194,12 @@ function tgPgMontar(q, cat, res) {
       }
       // Novidades pelo link: so liga quando a lista das Novidades chegar (antes disso a tela mostraria pecas que nao sao novidades)
       if (sp.get('tg_nov') === '1') { est.novPend = true; est.chip = ''; est.base = ''; est.ordem = 'relevancia'; }
+      // v17: na pagina de uma ocasiao/Outlet a lista-base nao muda; so o grupo de peca dentro dela vem do link
+      if (baseFixa) {
+        est.base = baseFixa; est.grupo = ''; est.chip = ''; est.novPend = false;
+        v = sp.get('tg_ocg');
+        if (v && ['vestidos', 'blusas', 'calcas', 'outras'].indexOf(v) >= 0) { est.ocGrupo = v; }
+      }
       // cor que nao existe nessa busca some do link (nada de chip fantasma nem lista vazia por link editado)
       if (est.cores.length && typeof tgPgOpcoesCor === 'function') { validas = tgPgOpcoesCor(baseItens()).map(function (o) { return o.valor; }); est.cores = est.cores.filter(function (c) { return validas.indexOf(c) >= 0; }); }
       if (est.ordem === 'lancamentos' || est.novPend) { precisaNov = true; }
@@ -6832,7 +7207,12 @@ function tgPgMontar(q, cat, res) {
     return precisaNov;
   }
   var limpar;
-  function limparTudo() { est.tamanhos = []; est.cores = []; est.base = ''; est.grupo = ''; est.chip = ''; est.novidades = false; est.ordem = 'relevancia'; desenhar(); }
+  function limparTudo() { est.tamanhos = []; est.cores = []; est.base = baseFixa; est.grupo = ''; est.chip = ''; est.ocGrupo = ''; est.novidades = false; est.ordem = 'relevancia'; desenhar(); }
+  function escolherOcGrupo(id) {
+    est.ocGrupo = est.ocGrupo === id ? '' : id;
+    desenhar(); renovar();
+    try { emitir('tg_busca_chip', { reason: (ocId || '') + ':' + (est.ocGrupo || 'limpar'), results_count: est.atual.length }); } catch (e) {}
+  }
   mais.addEventListener('click', function () { try { lote(); } catch (e) {} });
 
   function alternar(lista, v) { var p = lista.indexOf(v); if (p >= 0) { lista.splice(p, 1); } else { lista.push(v); } }
@@ -6852,7 +7232,7 @@ function tgPgMontar(q, cat, res) {
     try { emitir('tg_busca_filtro_cor', { reason: est.cores.join(','), results_count: est.atual.length }); } catch (e) {}
   }
   function escolherBase(consulta) {
-    est.base = est.base === consulta ? '' : consulta;
+    est.base = est.base === consulta ? baseFixa : consulta;
     est.novidades = false;
     desenhar();
     try { emitir('tg_busca_chip', { reason: est.base || 'limpar', results_count: est.atual.length }); } catch (e) {}
@@ -6892,12 +7272,13 @@ function tgPgMontar(q, cat, res) {
     }
     if (est.grupo && !grupoQ && TG_GRUPOS[est.grupo]) { micro(TG_GRUPOS[est.grupo].rotulo, function () { voltarTodas(); }); }
     if (est.chip && g && typeof tgChipDoGrupo === 'function') { c = tgChipDoGrupo(g, est.chip); if (c) { micro(c.rotulo, function () { escolherChipGrupo(est.chip); }); } }
-    if (est.base) {
+    if (est.base && est.base !== baseFixa) {
       rot = est.base;
       todos = [].concat(typeof TG_CHIPS_EM_ALTA !== 'undefined' ? TG_CHIPS_EM_ALTA : [], typeof TG_CHIPS_OCASIAO !== 'undefined' ? TG_CHIPS_OCASIAO : []);
       for (j = 0; j < todos.length; j++) { if (todos[j] && todos[j].consulta === est.base) { rot = todos[j].rotulo; } }
       micro(rot, function () { escolherBase(est.base); });
     }
+    if (est.ocGrupo) { micro(est.ocGrupo === 'outras' ? 'Outras peças' : TG_GRUPOS[est.ocGrupo].rotulo, function () { escolherOcGrupo(est.ocGrupo); }); }
     if (est.novidades) { micro('Novidades', function () { est.novidades = false; desenhar(); }); }
     est.tamanhos.forEach(function (t) { micro('Tamanho ' + t, function () { escolherTamanho(t); }); });
     opC = est.cores.length ? tgPgOpcoesCor(baseItens()) : [];
@@ -6927,6 +7308,13 @@ function tgPgMontar(q, cat, res) {
     while (chipsLinha.firstChild) { chipsLinha.removeChild(chipsLinha.firstChild); }
     // os filtros aplicados (Tamanho, Cor, Novidades...) ficam na linha de microchips da barra grudada (pintarAtivos), nao aqui
     opCor = typeof tgPgOpcoesCor === 'function' ? tgPgOpcoesCor(baseItens()) : [];  // rotulos: lista completa
+    // v17: pagina de ocasiao/Outlet: "‹ Ocasiões" (volta para a pagina das ocasioes) e os grupos de peca que existem nela (3+ pecas)
+    if (baseFixa) {
+      if (ocId !== 'outlet') { chipsLinha.appendChild(el('a', { 'class': 'tg-busca-chip', href: urlBusca(TG_OC_HUB_ROTULO) }, ['‹ ' + TG_OC_HUB_ROTULO])); }
+      ocGrupos().forEach(function (gr) { chipsLinha.appendChild(chipBotao(gr.rotulo, est.ocGrupo === gr.id, function () { escolherOcGrupo(gr.id); })); });
+      if (!chipsLinha.firstChild) { chipsLinha.classList.add('tg-busca-oculto'); } else { chipsLinha.classList.remove('tg-busca-oculto'); }
+      return;
+    }
     // dentro de um grupo (Vestidos, Blusas, Calças), pela busca ou por chip: os chips passam a ser os do grupo
     gcs = null;
     try { if (gAtivo() && typeof tgChipsDoGrupo === 'function') { gcs = tgChipsDoGrupo(cat, gAtivo()); } } catch (e) { gcs = null; }
@@ -6947,12 +7335,16 @@ function tgPgMontar(q, cat, res) {
       if (c.novidades || c.href === '/novidades/') { nov = c; continue; }
       if (typeof c.consulta === 'string' && c.consulta) { ordemChips.push(c); }
     }
-    ordemChips = ordemChips.concat(ocas.filter(function (o) { return o && typeof o.rotulo === 'string' && typeof o.consulta === 'string' && o.consulta; }));
+    // v17: as ocasioes nao entram mais uma a uma aqui; ficam no chip Ocasioes (pagina propria) e no Outlet, os dois so com o arquivo das ocasioes no ar
     ordemChips.forEach(function (o) {
       var gid = typeof tgGrupoDaBusca === 'function' ? tgGrupoDaBusca(o.consulta) : '';
       chipsLinha.appendChild(chipBotao(o.rotulo, est.base === o.consulta, function () { if (gid) { entrarGrupo(gid); } else { escolherBase(o.consulta); } }));
     });
     if (conjOk) { chipsLinha.appendChild(el('a', { 'class': 'tg-busca-chip', href: urlBusca('conjuntos') }, ['Conjuntos'])); }
+    if (tgOcDadosAgora()) {
+      chipsLinha.appendChild(el('a', { 'class': 'tg-busca-chip', href: urlBusca(TG_OC_HUB_ROTULO) }, [TG_OC_HUB_ROTULO]));
+      if (tgOcDadosAgora().outlet) { chipsLinha.appendChild(el('a', { 'class': 'tg-busca-chip', href: urlBusca(TG_OC_OUTLET.rotulo) + '&tg_cat=ocasiao:outlet' }, [TG_OC_OUTLET.rotulo])); }
+    }
     if (nov) { chipsLinha.appendChild(chipBotao(nov.rotulo, est.novidades, function (b) { escolherNovidades(b); })); }
     if (!chipsLinha.firstChild) { chipsLinha.classList.add('tg-busca-oculto'); } else { chipsLinha.classList.remove('tg-busca-oculto'); }
   }
@@ -7012,17 +7404,20 @@ function tgPgMontar(q, cat, res) {
       })();
     }
   } catch (e) {}
-  if (res.ignoradas && res.ignoradas.length && res.consultaUsada) { aviso = tgAvisoIgnoradas(res); }
+  if (ocId) { aviso = null; }
+  else if (res.ignoradas && res.ignoradas.length && res.consultaUsada) { aviso = tgAvisoIgnoradas(res); }
   else if (res.tamanho) { aviso = tgAcAviso(res.tamanho); }
-  else if (!grupoQ && !tgPgCasaNome(q, itens.slice(0, 6))) { aviso = el('div', { 'class': 'tg-busca-aviso-nome', role: 'status' }, ['Não encontramos “' + String(q).trim().slice(0, 60) + '”. Veja peças com nome parecido:']); }
+  else if (!grupoQ && !tgPgCasaNome(res.consultaUsada || q, itens.slice(0, 6))) { aviso = el('div', { 'class': 'tg-busca-aviso-nome', role: 'status' }, ['Não encontramos “' + String(q).trim().slice(0, 60) + '”. Veja peças com nome parecido:']); }
   var precisaNov = urlLer();
   // chips acima da barra (Danilo, 24/11): ficam a vista, com respiro, e a barra (Ordenar, Tamanho, Cor, grade) gruda no topo ao rolar
-  filhos = [tgConselheira(), voce, contador, aviso, chipsLinha, barra, ordCab, grade, vazio, mais, verNov];
-  raiz = el('section', { id: 'tg-busca-resultados', 'class': 'tg-busca-pagina', 'aria-label': 'Resultados da busca' }, filhos);
+  filhos = [tgConselheira(), voce, fraseOc, contador, aviso, chipsLinha, barra, ordCab, grade, vazio, mais, verNov];
+  raiz = el('section', { id: 'tg-busca-resultados', 'class': 'tg-busca-pagina' + (ocId ? ' tg-busca-pagina-oc' : ''), 'aria-label': 'Resultados da busca' }, filhos);
   injetarEstilos();
   desenhar();
   destino.insertBefore(raiz, destino.firstChild || null);
   tgPgTopoBarra(raiz);
+  // v17: os chips Ocasioes e Outlet entram quando o arquivo das ocasioes chegar
+  try { if (!ocId && typeof obterOcasioes === 'function') { obterOcasioes().then(function (d) { if (d) { chips(); } }, function () {}); } } catch (e) {}
   // chip Conjuntos (so com a lista do Recom no ar e com pelo menos um par em estoque)
   try { tgConjuntosLista(cat).then(function (l) { if (l.length && (!gAtivo() || gAtivo() === 'blusas' || gAtivo() === 'calcas')) { conjOk = true; chips(); } }); } catch (e) {}
   if (precisaNov) {
@@ -7034,8 +7429,78 @@ function tgPgMontar(q, cat, res) {
   }
   // a nossa tela tem o proprio titulo e a propria paginacao: somem os titulos nativos e o "Mostrar mais produtos" da Nuvem
   tgRgEsconderNativos(false);
-  emitir('tg_busca_pagina_view', { results_count: itens.length, page_type: 'search' });
+  emitir('tg_busca_pagina_view', { results_count: itens.length, page_type: 'search', reason: ocId ? 'ocasiao:' + ocId : undefined });
   return true;
+}
+
+// ---------------------------------------------------------------- v17 (Danilo, 01/12): pagina de Ocasioes e paginas de cada ocasiao/Outlet
+// Espera o arquivo das ocasioes no maximo ms; null se nao vier.
+function tgOcEsperar(ms) {
+  return new Promise(function (ok) {
+    var t = setTimeout(function () { ok(null); }, ms);
+    try { obterOcasioes().then(function (d) { clearTimeout(t); ok(d); }, function () { clearTimeout(t); ok(null); }); } catch (e) { clearTimeout(t); ok(null); }
+  });
+}
+// Busca "Ocasiões" (o chip do Em alta): uma faixa por ocasiao, com titulo, frase e o carrossel da busca inicial; "Ver todas" abre a pagina da ocasiao.
+function tgOcMontarHub(cat, d) {
+  var destino = tgRgDestino(), mapa = tgGruposCores(cat), secs = [], total = 0, raiz, tapete, nativo;
+  if (!destino || !d) { return false; }
+  TG_OCASIOES_SITE.forEach(function (o) {
+    var its = tgItensDaOcasiao(cat, d, o.id).filter(function (p) { return urlProduto(p.s) && precoFinal(p); }), cards = [], i, c, href, cols, colNos = [], todos, todosFim;
+    if (!its.length) { return; }
+    for (i = 0; i < its.length && cards.length < 8; i++) { c = tgHCard(its[i], { mapa: mapa, posicao: i + 1, secao: 'ocasiao_' + o.id, cardAbre: true }); if (c) { cards.push(c); } }
+    if (!cards.length) { return; }
+    total += cards.length;
+    href = urlBusca(o.rotulo) + '&tg_cat=ocasiao:' + o.id;
+    cols = tgTapeteColunas(cards);
+    for (i = 0; i < cols.length; i++) { colNos.push(el('div', { 'class': 'tg-busca-car-col' }, cols[i])); }
+    todos = el('a', { 'class': 'tg-busca-car-todos', href: href }, [el('span', { 'class': 'tg-busca-car-todos-txt' }, ['Ver todas']), el('span', { 'class': 'tg-busca-car-seta', 'aria-hidden': 'true' })]);
+    colNos.push(el('div', { 'class': 'tg-busca-car-col tg-busca-car-col-todos' }, [todos]));
+    todosFim = el('a', { 'class': 'tg-busca-tapete-todos', href: href }, ['Ver todas as peças de ' + o.rotulo + ' (' + its.length + ')']);
+    [todos, todosFim].forEach(function (a) { a.addEventListener('click', function () { try { tgMedirOrigem('ocasiao:' + o.id); emitir('tg_busca_tapete_todos', { reason: 'ocasiao:' + o.id }); } catch (e) {} }); });
+    secs.push(el('section', { 'class': 'tg-busca-tapete-secao tg-busca-tapete-car', 'data-secao': 'ocasiao_' + o.id }, [
+      el('h2', { 'class': 'tg-busca-secao-titulo' }, [o.rotulo]),
+      el('p', { 'class': 'tg-busca-oc-frase' }, [o.frase]),
+      el('div', { 'class': 'tg-busca-carrossel', role: 'group', 'aria-label': o.rotulo + ': arraste para o lado para ver mais' }, colNos),
+      todosFim
+    ]));
+  });
+  if (!secs.length) { return false; }
+  tapete = el('div', { 'class': 'tg-busca-tapete' }, secs);
+  raiz = el('section', { id: 'tg-busca-resultados', 'class': 'tg-busca-pagina tg-busca-oc-hub', 'aria-label': 'Ocasiões' }, [
+    el('h1', { 'class': 'tg-busca-voce' }, [el('strong', null, [TG_OC_HUB_ROTULO])]),
+    el('p', { 'class': 'tg-busca-oc-intro' }, ['Peças separadas para cada momento.']),
+    tapete
+  ]);
+  injetarEstilos();
+  destino.insertBefore(raiz, destino.firstChild || null);
+  if (TG_PG_ESCONDE_NATIVO) { nativo = document.querySelector('.js-product-table'); if (nativo) { nativo.classList.add('tg-busca-nativo-oculto'); } }
+  tgRgEsconderNativos(false);
+  emitir('tg_busca_pagina_view', { results_count: total, page_type: 'search', reason: 'ocasioes' });
+  return true;
+}
+// Qual pagina especial a URL pede: { hub: true } (busca "Ocasiões") ou { ocasiao: 'casual' } (tg_cat=ocasiao:casual); null = busca normal.
+function tgOcDaUrl(q) {
+  var c;
+  try {
+    if (typeof TG_OC_HUB_ROTULO === 'undefined') { return null; }
+    if (normalizeText(q) === normalizeText(TG_OC_HUB_ROTULO)) { return { hub: true }; }
+    c = new URLSearchParams(window.location.search).get('tg_cat');
+    if (c && tgOcasiaoDaConsulta(c)) { return { ocasiao: tgOcasiaoDaConsulta(c) }; }
+  } catch (e) {}
+  return null;
+}
+// Monta a pagina especial (Ocasioes ou uma ocasiao). Promessa de true se montou.
+function tgOcPagina(q, cat, pedido) {
+  return tgOcEsperar(TG_CAT_ESPERA_MS).then(function (d) {
+    var its, info;
+    if (!d) { return false; }
+    if (pedido.hub) { return tgOcMontarHub(cat, d); }
+    info = tgOcasiaoInfo(pedido.ocasiao);
+    its = tgItensDaOcasiao(cat, d, pedido.ocasiao);
+    if (!info || !its.length) { return false; }
+    return tgPgMontar(info.rotulo, cat, { results: its, selos: null, ocasiao: pedido.ocasiao, query: info.rotulo });
+  });
 }
 
 // Alguma palavra digitada (3+ letras) aparece no texto das primeiras pecas? Se nenhuma aparece, a lista e "parecida", nao o que foi pedido.
@@ -7096,8 +7561,11 @@ function ligarResgate() {
   if (!/^\/search/.test(window.location.pathname)) { return; }
   q = String(new URLSearchParams(window.location.search).get('q') || '').trim().slice(0, 200);
   if (!q) { tgPend(false); return; }
+  // v17: pagina de Ocasioes ou de uma ocasiao/Outlet (so nela o arquivo das ocasioes comeca a baixar junto com o catalogo; nas outras, depois da lista)
+  var ocPedido = tgOcDaUrl(q);
+  try { if (ocPedido && typeof obterOcasioes === 'function') { obterOcasioes(); } } catch (e) {}
   // busca curada: os blocos aparecem mesmo com a lista nativa na tela (so ai o catalogo e baixado com resultados nativos)
-  curada = tgEhBuscaCurada(q);
+  curada = ocPedido ? false : tgEhBuscaCurada(q);
   // resultados novos: valem com a lista nativa na tela (a nossa a substitui); features.resultados === false volta ao comportamento antigo
   resultados = !curada && !(tgCtx && tgCtx.features && tgCtx.features.resultados === false);
   if (!curada && !resultados && document.querySelector('.js-product-table')) { tgPend(false); return; }
@@ -7122,6 +7590,14 @@ function ligarResgate() {
     return seguirBusca(cat, esg);
   }
   function seguirBusca(cat, esg) {
+    if (jaMontado()) { return; }
+    // v17: Ocasioes / ocasiao / Outlet; sem o arquivo das ocasioes (ou sem pecas), segue a busca de sempre pelo texto
+    if (resultados && ocPedido) {
+      return tgOcPagina(q, cat, ocPedido).then(function (ok) { if (!ok && !jaMontado()) { seguirBuscaTexto(cat, esg); } }, function () { if (!jaMontado()) { seguirBuscaTexto(cat, esg); } });
+    }
+    return seguirBuscaTexto(cat, esg);
+  }
+  function seguirBuscaTexto(cat, esg) {
     var res;
     if (jaMontado()) { return; }
     if (resultados) {
@@ -7266,6 +7742,9 @@ var TG_COR_TONS = [
   [['azul-marinho', 'marinho'], '#18284d'], [['azul-royal', 'azul-turquesa', 'turquesa'], '#1c7fc2'], [['azul-jeans', 'jeans'], '#4a6a94'],
   [['petroleo'], '#1d4b57'], [['roxo', 'roxa', 'uva'], '#6a3f93'], [['lilas', 'lavanda'], '#b9a4d6']
 ];
+// v17 (Danilo, 01/12): estampas no filtro de cor, com a bolinha mostrando a textura (Animal Print = recorte do print enviado pelo Danilo, 48 px).
+// So imagem embutida no proprio codigo (data:image/jpeg;base64), nunca endereco de fora.
+var TG_COR_ESTAMPAS = [['animal-print', 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/4gHYSUNDX1BST0ZJTEUAAQEAAAHIAAAAAAQwAABtbnRyUkdCIFhZWiAH4AABAAEAAAAAAABhY3NwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAA9tYAAQAAAADTLQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAACRyWFlaAAABFAAAABRnWFlaAAABKAAAABRiWFlaAAABPAAAABR3dHB0AAABUAAAABRyVFJDAAABZAAAAChnVFJDAAABZAAAAChiVFJDAAABZAAAAChjcHJ0AAABjAAAADxtbHVjAAAAAAAAAAEAAAAMZW5VUwAAAAgAAAAcAHMAUgBHAEJYWVogAAAAAAAAb6IAADj1AAADkFhZWiAAAAAAAABimQAAt4UAABjaWFlaIAAAAAAAACSgAAAPhAAAts9YWVogAAAAAAAA9tYAAQAAAADTLXBhcmEAAAAAAAQAAAACZmYAAPKnAAANWQAAE9AAAApbAAAAAAAAAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAACAAAAAcAEcAbwBvAGcAbABlACAASQBuAGMALgAgADIAMAAxADb/2wBDAAkGBwgHBgkIBwgKCgkLDRYPDQwMDRsUFRAWIB0iIiAdHx8kKDQsJCYxJx8fLT0tMTU3Ojo6Iys/RD84QzQ5Ojf/2wBDAQoKCg0MDRoPDxo3JR8lNzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzf/wAARCAAwADADASIAAhEBAxEB/8QAGgABAQEBAAMAAAAAAAAAAAAABQYDBAECB//EADEQAAEDAwIEAwUJAAAAAAAAAAECAwQABRESIQYTQXEiMWEUQoGR8BYkJjIzUrHB8f/EABgBAQEBAQEAAAAAAAAAAAAAAAIDAQAE/8QAHhEAAgMBAAIDAAAAAAAAAAAAAQIAERIhAzFRUmH/2gAMAwEAAhEDEQA/APmDrzjA5ZkFRznDZwO+1Y+0kHVjK/3Hc1kWH0K0qaWDnH5aQtFolTJSR7Mstg+I4xgVlgC5TpNR7hG4SJSVwXWQ5GyVKWenpVG9wzAccadKEpSnc6fI0LKfcsERqNFZQt0749D1PxyKnrlfbhISlp90t591BIyO1efLMbXktoKKbso+Joki5LRDtC21NI3cGsDt386l02mfzhELZWrPh0/XrXVEhSYjiJElclrmJ1JLad1Dudq6ftFNYdUISUN7bqwFr+JqihlFDsDZbpmLvFc506kQYiTnIKmiSPmawdv18ez975KT0aQlG3cDNUvEfDzECGqS1qKicqIGw+iajS2FqGkkknbJpIEYWBMbQNEx2xQBIW5JuUx4ZT4SF+JX90ZOjGJJW2lpWysalDGKZtMF6LNYkSHCE7evSl33LZdpXKS4RIJ3UnrQ3lvyILawiVPXPiRoBZKtGxcJ3+QpOdwh7NbkyYJVlQ8SVKyRt6UpGtUGADMUSktDKdZ27172TiuFcHjFKtC9eE6/eqZ8h9oPUYT7SWuvFpWl1l2Esas41YwB/tFR7nbC4VKY5ROOhIpTiuGZSA+2kFQ2ASNgKARYZy1oRySFL8s1RAmfiTfQaK32+MPR2m4LniBJKxtttRVmE0zUrt4KnRvnpWE+3PwZPIdT4/PAqlspYttuQtx5IcWCpSR5+gpGkWh2cLZuzxxbfEyoLEXXiQn9YJ8u1T1qjLlzW22VLSvOyh0pl6LCushDbC1IcV5qWMDPT+a65H4bPIjBhT4Tu8ckg+goqcrlR2Iizonk/9k=', '#7a5a3a']];
 
 var TG_CSS_BASE = [
   '.tg-busca-oculto,#tg-busca-overlay.tg-busca-oculto{display:none!important}',
@@ -7750,6 +8229,9 @@ function tgCssCores() {
     nomes = TG_COR_TONS[i][0];
     for (j = 0; j < nomes.length; j++) { out.push('.tg-busca-bolinha[data-cor="' + nomes[j] + '"]{background:' + TG_COR_TONS[i][1] + '}'); }
   }
+  for (i = 0; i < TG_COR_ESTAMPAS.length; i++) {
+    if (/^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(TG_COR_ESTAMPAS[i][1])) { out.push('.tg-busca-bolinha[data-cor="' + TG_COR_ESTAMPAS[i][0] + '"]{background:' + TG_COR_ESTAMPAS[i][2] + ' url("' + TG_COR_ESTAMPAS[i][1] + '") center/cover}'); }
+  }
   return out;
 }
 
@@ -7759,7 +8241,42 @@ function tgCssVars() {
   return out + '}';
 }
 
-var TG_CSS = [tgCssVars()].concat(TG_CSS_BASE, TG_CSS_OVERLAY, TG_CSS_CARD, tgCssCores(), TG_CSS_PAGINA, TG_CSS_DESK, TG_CSS_NOME_1L).join('\n');
+// v17 (Danilo, 01/12): coluna da esquerda da busca inicial (chips Em alta em grade de 2, alinhados; "Primeira vez no site?" fixo abaixo, com o
+// contato das especialistas logo depois de Entrega para todo o Brasil) e a pagina de Ocasioes.
+var TG_CSS_V17 = [
+  '.tg-busca-ov-lado .tg-busca-chips-emalta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}',
+  '.tg-busca-ov-lado .tg-busca-chips-emalta li{display:flex;min-width:0}',
+  '.tg-busca-ov-lado .tg-busca-chips-emalta .tg-busca-chip{flex:1 1 auto;justify-content:center;min-width:0;padding:0 10px}',
+  '.tg-busca-bv-lado{margin:36px 0 0;padding:4px 0 0;border-top:1px solid var(--tgb-cor-borda)}',
+  '.tg-busca-ov-lado .tg-busca-bv-lado .tg-busca-secao-titulo{margin:24px 0 6px}',
+  '.tg-busca-bv-lista{list-style:none;margin:0;padding:0}',
+  '.tg-busca-bv-linha{display:grid;grid-template-columns:20px minmax(0,1fr);align-items:start;gap:4px 12px;padding:12px 0;border-bottom:1px solid var(--tgb-cor-borda);font-size:12.5px;line-height:1.45}',
+  '.tg-busca-bv-linha:last-child{border-bottom:0}',
+  '.tg-busca-bv-ico{display:inline-flex;padding-top:1px;color:var(--tgb-cor-texto)}',
+  '.tg-busca-bv-ico svg{width:18px;height:18px}',
+  '.tg-busca-bv-txt strong{font-weight:600}',
+  '.tg-busca-bv-cupom{font-weight:600;letter-spacing:.04em}',
+  '.tg-busca-bv-copiar{grid-column:2;justify-self:start;min-height:30px;margin:4px 0 0;padding:0 12px;border:1px solid var(--tgb-cor-texto);border-radius:4px;background:var(--tgb-cor-fundo);color:var(--tgb-cor-texto);font:inherit;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;cursor:pointer;transition:background .15s,color .15s}',
+  '.tg-busca-bv-copiar:hover,.tg-busca-bv-copiar.tg-busca-bv-copiado{background:var(--tgb-cor-texto);color:var(--tgb-cor-fundo)}',
+  '.tg-busca-bv-duvida{margin:4px 0 0;padding:16px 0 0;border-top:1px solid var(--tgb-cor-borda)}',
+  '.tg-busca-bv-duvida-txt{margin:0 0 12px;font-size:12.5px;line-height:1.5}',
+  '.tg-busca-bv-whats{display:flex;align-items:center;justify-content:center;gap:10px;min-height:40px;padding:0 14px;border:1px solid var(--tgb-cor-texto);border-radius:4px;background:var(--tgb-cor-fundo);color:var(--tgb-cor-texto);font-size:11px;letter-spacing:.1em;text-transform:uppercase;text-decoration:none;transition:background .15s,color .15s}',
+  '.tg-busca-bv-whats:hover{background:var(--tgb-cor-texto);color:var(--tgb-cor-fundo)}',
+  '.tg-busca-ico-whats{width:16px;height:16px;flex:0 0 auto;fill:currentColor}',
+  'svg.tg-busca-ico-whats[viewBox]{fill:none}',
+  '.tg-busca-oc-intro{margin:0 0 8px;font-size:13px;color:var(--tgb-cor-texto-suave)}',
+  '.tg-busca-oc-cab-frase{margin:2px 0 14px;font-size:13px;line-height:1.5;color:var(--tgb-cor-texto-suave)}',
+  '.tg-busca-oc-hub{padding-bottom:56px}',
+  '.tg-busca-oc-cab{min-width:0}',
+  '.tg-busca-oc-cab .tg-busca-secao-titulo{margin:0}',
+  '.tg-busca-oc-frase{margin:8px 0 0;max-width:640px;font-size:13px;line-height:1.5;color:var(--tgb-cor-texto-suave)}',
+  '.tg-busca-oc-faixas .tg-busca-vt-topo{align-items:flex-end}',
+  // Animal Print: a pilula ocupa a linha toda das cores (o nome cabe inteiro, sem reticencias)
+  '.tg-busca-dk-cor:has(.tg-busca-bolinha[data-cor="animal-print"]){grid-column:1/-1;justify-self:start}',
+  '.tg-busca-dk-cor:has(.tg-busca-bolinha[data-cor="animal-print"]) span:last-child{overflow:visible;text-overflow:clip}'
+];
+
+var TG_CSS = [tgCssVars()].concat(TG_CSS_BASE, TG_CSS_OVERLAY, TG_CSS_CARD, tgCssCores(), TG_CSS_PAGINA, TG_CSS_DESK, TG_CSS_V17, TG_CSS_NOME_1L).join('\n');
 
 function injetarEstilos() {
   if (document.getElementById('tg-busca-estilos')) { return; }
@@ -9246,30 +9763,10 @@ function tgAttr(no, obj) {
 // Reserva para o bloco da IA (dez/jan): contêiner vazio e escondido, sem conteudo e sem efeito.
 function tgConselheira() { return el('div', { id: 'tg-busca-conselheira', 'class': 'tg-busca-oculto', 'aria-hidden': 'true' }); }
 
-// ---------------------------------------------------------------- buscas recentes (localStorage; tudo opcional, nunca lanca)
-function tgRecLer() {
-  var out = [], bruto, lista, i;
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) { return out; }
-    bruto = window.localStorage.getItem(TG_REC_CHAVE);
-    lista = bruto ? JSON.parse(bruto) : [];
-    if (!Array.isArray(lista)) { return out; }
-    for (i = 0; i < lista.length && out.length < TG_REC_MAX; i++) {
-      if (typeof lista[i] === 'string' && lista[i].trim() && lista[i].length <= 60) { out.push(lista[i].trim()); }
-    }
-  } catch (e) {}
-  return out;
-}
-function tgRecSalvar(q) {
-  var v = String(q == null ? '' : q).trim(), lista, i, out;
-  try {
-    if (typeof window === 'undefined' || !window.localStorage || v.length < TG_AC_MIN || v.length > 60) { return; }
-    lista = tgRecLer();
-    out = [v];
-    for (i = 0; i < lista.length && out.length < TG_REC_MAX; i++) { if (lista[i].toLowerCase() !== v.toLowerCase()) { out.push(lista[i]); } }
-    window.localStorage.setItem(TG_REC_CHAVE, JSON.stringify(out));
-  } catch (e) {}
-}
+// ---------------------------------------------------------------- buscas recentes: removidas (v17, Danilo 01/12)
+// A busca nao guarda mais o que foi digitado; a lista antiga que ficou no aparelho e apagada na primeira busca.
+function tgRecLer() { return []; }
+function tgRecSalvar() { tgRecLimpar(); }
 function tgRecLimpar() { try { window.localStorage.removeItem(TG_REC_CHAVE); } catch (e) {} }
 
 // ---------------------------------------------------------------- chips "Em alta" (lista vem do motor: TG_CHIPS_EM_ALTA)
@@ -9740,7 +10237,39 @@ function tgTapeteChipConj(chipsUl) {
   a.setAttribute('data-tg-chip', 'conjuntos');
   a.addEventListener('click', function () { try { tgMedirOrigem('chip:conjuntos'); emitir('tg_busca_chip', { reason: 'conjuntos' }); } catch (e) {} });
   li = el('li', null, [a]);
-  chipsUl.insertBefore(li, chipsUl.lastChild || null);
+  chipsUl.insertBefore(li, tgChipAntesDe(chipsUl));
+}
+// v17: onde entra um chip novo no Em alta: antes de Ocasioes (se ja estiver la) ou antes de Novidades (o ultimo)
+function tgChipAntesDe(chipsUl) {
+  var oc = chipsUl.querySelector('[data-tg-chip="ocasioes"]');
+  return oc && oc.parentNode ? oc.parentNode : (chipsUl.lastChild || null);
+}
+// v17 (Danilo, 01/12): chips Ocasioes e Outlet no Em alta, so com as ocasioes do site no ar (arquivo search_ocasioes).
+function tgAcChipsOcasioes(chipsUl, origem) {
+  if (!chipsUl || typeof obterOcasioes !== 'function') { return; }
+  obterOcasioes().then(function (d) {
+    var nov, itens = [], i;
+    try {
+      if (!d || !chipsUl.parentNode || chipsUl.querySelector('[data-tg-chip="ocasioes"]')) { return; }
+      if (TG_OCASIOES_SITE.some(function (o) { return d[o.id]; })) { itens.push(['ocasioes', TG_OC_HUB_ROTULO, urlBusca(TG_OC_HUB_ROTULO)]); }
+      if (d.outlet) { itens.push(['outlet', TG_OC_OUTLET.rotulo, urlBusca(TG_OC_OUTLET.rotulo) + '&tg_cat=ocasiao:outlet']); }
+      nov = chipsUl.lastChild || null;
+      for (i = 0; i < itens.length; i++) {
+        (function (id, rot, href) {
+          var a = el('a', { 'class': 'tg-busca-chip', href: href, 'data-tg-chip': id }, [rot]);
+          a.addEventListener('click', function () { try { tgMedirOrigem('chip:' + origem + ':' + rot); emitir('tg_busca_chip', { reason: origem + ':' + rot }); } catch (e) {} });
+          chipsUl.insertBefore(el('li', null, [a]), nov);
+        })(itens[i][0], itens[i][1], itens[i][2]);
+      }
+    } catch (e) {}
+  }, function () {});
+}
+// v17 (Danilo, 01/12): no desktop o "Primeira vez no site?" fica fixo na coluna da esquerda, abaixo dos chips (cupom, Pix, entrega e, logo abaixo
+// de Entrega para todo o Brasil, o contato com as especialistas no WhatsApp). Sem botao flutuante.
+function tgBvLado() {
+  var c;
+  try { c = tgBoasVindasConteudo('desktop'); } catch (e) { return null; }
+  return el('div', { 'class': 'tg-busca-bv-lado', role: 'group', 'aria-label': 'Primeira vez no site?' }, [el('div', { 'class': 'tg-busca-secao-titulo' }, ['Primeira vez no site?']), c.lista, c.duvida]);
 }
 function tgTapetePreencher(holder, cat, chipsUl) {
   var esq, pConj;
@@ -9802,22 +10331,16 @@ function tgTapetePreencher(holder, cat, chipsUl) {
 
 // Campo vazio (desktop): coluna da esquerda com as buscas recentes e os chips Em alta; a direita, a vitrine.
 function tgAcVazio(caixa) {
-  var chips = tgChipsLista('overlay'), rec = tgRecLer(), lis = [], i, limpar, lado = [], holder;
+  var chips = tgChipsLista('overlay', 'tg-busca-chips-emalta'), rec = [], lado = [], holder, bv;
   tgAcLimpar(caixa);
-  if (rec.length) {
-    limpar = el('button', { type: 'button', 'class': 'tg-busca-limpar' }, ['Limpar']);
-    limpar.addEventListener('click', function () { tgRecLimpar(); tgAcVazio(caixa); });
-    lado.push(el('div', { 'class': 'tg-busca-secao-titulo tg-busca-recentes-topo' }, [el('span', null, ['Buscas recentes']), limpar]));
-    for (i = 0; i < rec.length && i < 5; i++) {
-      lis.push(el('li', null, [el('a', { 'class': 'tg-busca-termo', href: urlBusca(rec[i]) }, [el('span', { 'class': 'tg-busca-ico-lupa', 'aria-hidden': 'true' }), el('span', { 'class': 'tg-busca-termo-texto' }, [rec[i]])])]));
-    }
-    lado.push(el('ul', { 'class': 'tg-busca-recentes' }, lis));
-  }
   if (chips) {
     lado.push(el('div', { 'class': 'tg-busca-secao-titulo' }, ['Em alta']));
     lado.push(chips);
+    tgAcChipsOcasioes(chips, 'overlay');
   }
-  if (!chips && !rec.length) { lado.push(el('div', { 'class': 'tg-busca-banner' }, ['Digite o tipo da peça, o nome ou a cor.'])); }
+  bv = tgBvLado();
+  if (bv) { lado.push(bv); }
+  if (!chips && !rec.length && !bv) { lado.push(el('div', { 'class': 'tg-busca-banner' }, ['Digite o tipo da peça, o nome ou a cor.'])); }
   holder = el('div', { 'class': 'tg-busca-tapete' }, [tgTapeteEsqueleto()]);
   caixa.appendChild(el('div', { 'class': 'tg-busca-ov-duas tg-busca-ov-inicio' }, [el('div', { 'class': 'tg-busca-ov-lado' }, lado), el('div', { 'class': 'tg-busca-ov-principal' }, [holder])]));
   try { if (typeof obterCatalogo === 'function') { obterCatalogo().then(function (cat) { if (cat) { tgTapetePreencher(holder, cat, chips); } })['catch'](function () {}); } } catch (e) {}
@@ -10182,6 +10705,7 @@ function tgCorSlug(cor) {
     if (!tgCorConhecidas) {
       tgCorConhecidas = {};
       for (i = 0; i < TG_COR_TONS.length; i++) { for (j = 0; j < TG_COR_TONS[i][0].length; j++) { tgCorConhecidas[TG_COR_TONS[i][0][j]] = 1; } }
+      if (typeof TG_COR_ESTAMPAS !== 'undefined') { for (i = 0; i < TG_COR_ESTAMPAS.length; i++) { tgCorConhecidas[TG_COR_ESTAMPAS[i][0]] = 1; } } // v17: Animal Print
     }
     if (tgCorConhecidas[s] !== 1) { return 'outro'; }
   }
@@ -10898,12 +11422,17 @@ function tgPgMontar(q, cat, res) {
   if (!destino) { return false; }
   destaque = res.tamanho && res.tamanho.aplicado ? res.tamanho.aceitos : null;
   mapa = tgGruposCores(itens);
-  est = { ordem: 'relevancia', tamanhos: [], cores: [], base: '', grupo: '', chip: '', novidades: false, handles: null, um: false, mostrados: 0, atual: itens, preco: null, colunas: 4 };
+  est = { ordem: 'relevancia', tamanhos: [], cores: [], base: '', grupo: '', chip: '', ocGrupo: '', novidades: false, handles: null, um: false, mostrados: 0, atual: itens, preco: null, colunas: 4 };
   grade = el('div', { 'class': 'tg-busca-grade' });
   mais = el('button', { type: 'button', 'class': 'tg-busca-mais tg-busca-oculto' }, ['Ver mais']);
   verNov = el('a', { 'class': 'tg-busca-mais tg-busca-ver-nov tg-busca-oculto', href: typeof TG_NOVIDADES_CATEGORIA === 'string' ? TG_NOVIDADES_CATEGORIA : '/novidades/' }, ['Ver Novidades']);
   voce = el('h1', { 'class': 'tg-busca-voce' });
   var tamDaBusca = false, tamDigitado = null, idsDaBusca = [];
+  // v17: pagina de uma ocasiao do site (Fim de Ano, Casual...) ou do Outlet: a lista-base fica fixa (tg_cat=ocasiao:<id>), na ordem da categoria,
+  // e os chips viram os grupos de peca dentro dela (Vestidos, Blusas, Calcas...)
+  var ocId = res.ocasiao || '', baseFixa = ocId ? 'ocasiao:' + ocId : '', ocInfo = ocId && typeof tgOcasiaoInfo === 'function' ? tgOcasiaoInfo(ocId) : null;
+  var fraseOc = el('p', { 'class': 'tg-busca-oc-cab-frase tg-busca-oculto' });
+  if (ocInfo && ocInfo.frase) { tgTexto(fraseOc, ocInfo.frase); fraseOc.classList.remove('tg-busca-oculto'); }
   var contador = el('p', { 'class': 'tg-busca-contador', role: 'status', 'aria-live': 'polite' }); // QA 5.1 (25/11)
   vazio = el('div', { 'class': 'tg-busca-vazio tg-busca-oculto', role: 'status' });
   // QA 5.1: acertos de verdade da busca (res.fortes do motor: as primeiras pecas da lista casam com tudo o que foi digitado; as demais sao parecidas)
@@ -10945,6 +11474,8 @@ function tgPgMontar(q, cat, res) {
     try {
       if (est.base === 'regra:wedding' || est.base === 'regra:madrinhas') {
         r = { results: typeof tgSelecaoVestidos === 'function' ? tgSelecaoVestidos(cat, est.base === 'regra:wedding' ? 'wedding' : 'madrinhas') : [] };
+      } else if (typeof tgOcasiaoDaConsulta === 'function' && tgOcasiaoDaConsulta(est.base)) {
+        r = { results: tgItensDaOcasiao(cat, tgOcDadosAgora(), tgOcasiaoDaConsulta(est.base)) };
       } else { r = runSearch(est.base, cat, TG_PG_LIMITE); }
       for (j = 0; j < r.results.length; j++) { if (urlProduto(r.results[j].s) && precoFinal(r.results[j])) { lista.push(r.results[j]); } }
     } catch (e) {}
@@ -10974,7 +11505,21 @@ function tgPgMontar(q, cat, res) {
     return tgPgOpcoesTamanho().map(function (o) { return { valor: o.valor, rotulo: o.rotulo, desligado: est.tamanhos.indexOf(o.valor) < 0 && !tgPgFiltrar(base, [o.valor], []).length }; });
   }
   // Novidades (filtro exclusivo, so combina com Tamanho e Cor): na ordem da categoria Novidades
-  function lista() { return tamDigitadoPrimeiro(tgPgOrdenar(tgPgPorPreco(tgPgFiltrar(soNovidades(baseItens()), est.tamanhos, est.cores), est.preco), est.novidades ? 'lancamentos' : est.ordem, est.handles)); }
+  function lista() { return tamDigitadoPrimeiro(tgPgOrdenar(tgPgPorPreco(tgPgFiltrar(soOcGrupo(soNovidades(baseItens())), est.tamanhos, est.cores), est.preco), est.novidades ? 'lancamentos' : est.ordem, est.handles)); }
+  // v17: grupo de peca dentro da ocasiao/Outlet ('outras' = o que nao e vestido, blusa nem calca)
+  function soOcGrupo(l) {
+    if (!est.ocGrupo || typeof tgGrupoDoItem !== 'function') { return l; }
+    return l.filter(function (it) { var g = tgGrupoDoItem(it) || 'outras'; return g === est.ocGrupo; });
+  }
+  function ocGrupos() {
+    var cont = {}, out = [], l = baseItens(), j, g, ordemG = ['vestidos', 'blusas', 'calcas', 'outras'];
+    if (typeof tgGrupoDoItem !== 'function') { return out; }
+    for (j = 0; j < l.length; j++) { g = tgGrupoDoItem(l[j]) || 'outras'; cont[g] = (cont[g] || 0) + 1; }
+    for (j = 0; j < ordemG.length; j++) {
+      if ((cont[ordemG[j]] || 0) >= 3) { out.push({ id: ordemG[j], rotulo: ordemG[j] === 'outras' ? 'Outras peças' : TG_GRUPOS[ordemG[j]].rotulo }); }
+    }
+    return out.length > 1 ? out : [];
+  }
   // 30/11 (Danilo): 'vestido m' vira o filtro M / 40, mas a lista comeca pelo M digitado; o 40 vem depois. So na ordem Relevancia, com o filtro
   // de tamanho ainda igual ao da busca e sem chip: os acertos de verdade continuam na frente das parecidas.
   function tamDigitadoPrimeiro(l) {
@@ -11031,6 +11576,7 @@ function tgPgMontar(q, cat, res) {
       rot = tituloCaso(q);
       ocas = typeof TG_CHIPS_OCASIAO !== 'undefined' && Array.isArray(TG_CHIPS_OCASIAO) ? TG_CHIPS_OCASIAO : [];
       for (j = 0; j < ocas.length; j++) { if (ocas[j] && ocas[j].consulta === est.base) { rot = ocas[j].rotulo; } }
+      if (est.ocGrupo) { rot += ' · ' + (est.ocGrupo === 'outras' ? 'Outras peças' : TG_GRUPOS[est.ocGrupo].rotulo); }
     } else if (grupoQ && normalizeText(q).split(' ').length === 1) { rot = TG_GRUPOS[grupoQ].rotulo; } else { rot = tituloCaso(res.ignoradas && res.consultaUsada ? res.consultaUsada : q); }
     // titulo da ordenacao (Danilo, 24/11): "Lançamentos em Vestidos", "Melhores Ofertas em Vestidos"; Novidades: "Novidades em Vestidos"
     pre = 'Você está buscando por: ';
@@ -11098,10 +11644,10 @@ function tgPgMontar(q, cat, res) {
     return out;
   }
   function urlGravar() {
-    var sp, qs, ks = ['tg_cat', 'tg_tam', 'tg_cor', 'tg_ord', 'tg_nov', 'tg_gr', 'tg_ch', 'tg_preco'], vs, j;
+    var sp, qs, ks = ['tg_cat', 'tg_tam', 'tg_cor', 'tg_ord', 'tg_nov', 'tg_gr', 'tg_ch', 'tg_preco', 'tg_ocg'], vs, j;
     try {
       sp = new URLSearchParams(window.location.search);
-      vs = [est.base || '', est.tamanhos.join(','), est.cores.join(','), est.ordem !== 'relevancia' ? est.ordem : '', est.novidades ? '1' : '', est.grupo || '', est.chip || '', est.preco ? est.preco.min + '-' + est.preco.max : ''];
+      vs = [est.base || '', est.tamanhos.join(','), est.cores.join(','), est.ordem !== 'relevancia' ? est.ordem : '', est.novidades ? '1' : '', est.grupo || '', est.chip || '', est.preco ? est.preco.min + '-' + est.preco.max : '', est.ocGrupo || ''];
       for (j = 0; j < ks.length; j++) { if (vs[j]) { sp.set(ks[j], vs[j]); } else { sp['delete'](ks[j]); } }
       qs = sp.toString().replace(/%2C/gi, ',');
       window.history.replaceState(window.history.state, '', window.location.pathname + (qs ? '?' + qs : '') + (window.location.hash || ''));
@@ -11134,6 +11680,12 @@ function tgPgMontar(q, cat, res) {
       v = sp.get('tg_preco');
       if (v && /^\d{1,6}-\d{1,6}$/.test(v)) { partes = v.split('-').map(Number); if (partes[0] <= partes[1]) { est.preco = { min: partes[0], max: partes[1] }; } }
       if (sp.get('tg_nov') === '1') { est.novPend = true; est.chip = ''; est.base = ''; est.ordem = 'relevancia'; }
+      // v17: na pagina de uma ocasiao/Outlet a lista-base nao muda; so o grupo de peca dentro dela vem do link
+      if (baseFixa) {
+        est.base = baseFixa; est.grupo = ''; est.chip = ''; est.novPend = false;
+        v = sp.get('tg_ocg');
+        if (v && ['vestidos', 'blusas', 'calcas', 'outras'].indexOf(v) >= 0) { est.ocGrupo = v; }
+      }
       // cor que nao existe nessa busca some do link (nada de chip fantasma nem lista vazia por link editado)
       if (est.cores.length && typeof tgPgOpcoesCor === 'function') { validas = tgPgOpcoesCor(baseItens()).map(function (o) { return o.valor; }); est.cores = est.cores.filter(function (c) { return validas.indexOf(c) >= 0; }); }
       if (est.ordem === 'lancamentos' || est.novPend) { precisaNov = true; }
@@ -11141,7 +11693,12 @@ function tgPgMontar(q, cat, res) {
     return precisaNov;
   }
   var limpar;
-  function limparTudo() { est.tamanhos = []; est.cores = []; est.preco = null; est.base = ''; est.grupo = ''; est.chip = ''; est.novidades = false; est.ordem = 'relevancia'; desenhar(); }
+  function limparTudo() { est.tamanhos = []; est.cores = []; est.preco = null; est.base = baseFixa; est.grupo = ''; est.chip = ''; est.ocGrupo = ''; est.novidades = false; est.ordem = 'relevancia'; desenhar(); }
+  function escolherOcGrupo(id) {
+    est.ocGrupo = est.ocGrupo === id ? '' : id;
+    desenhar();
+    try { emitir('tg_busca_chip', { reason: (ocId || '') + ':' + (est.ocGrupo || 'limpar'), results_count: est.atual.length }); } catch (e) {}
+  }
   function escolherPreco(min, max) {
     var fx = faixa();
     est.preco = !fx || (min <= fx.min && max >= fx.max) ? null : { min: min, max: max };
@@ -11167,7 +11724,7 @@ function tgPgMontar(q, cat, res) {
     try { emitir('tg_busca_filtro_cor', { reason: est.cores.join(','), results_count: est.atual.length }); } catch (e) {}
   }
   function escolherBase(consulta) {
-    est.base = est.base === consulta ? '' : consulta;
+    est.base = est.base === consulta ? baseFixa : consulta;
     est.novidades = false;
     desenhar();
     try { emitir('tg_busca_chip', { reason: est.base || 'limpar', results_count: est.atual.length }); } catch (e) {}
@@ -11207,12 +11764,13 @@ function tgPgMontar(q, cat, res) {
     }
     if (est.grupo && !grupoQ && TG_GRUPOS[est.grupo]) { micro(TG_GRUPOS[est.grupo].rotulo, function () { voltarTodas(); }); }
     if (est.chip && g && typeof tgChipDoGrupo === 'function') { c = tgChipDoGrupo(g, est.chip); if (c) { micro(c.rotulo, function () { escolherChipGrupo(est.chip); }); } }
-    if (est.base) {
+    if (est.base && est.base !== baseFixa) {
       rot = est.base;
       todos = [].concat(typeof TG_CHIPS_EM_ALTA !== 'undefined' ? TG_CHIPS_EM_ALTA : [], typeof TG_CHIPS_OCASIAO !== 'undefined' ? TG_CHIPS_OCASIAO : []);
       for (j = 0; j < todos.length; j++) { if (todos[j] && todos[j].consulta === est.base) { rot = todos[j].rotulo; } }
       micro(rot, function () { escolherBase(est.base); });
     }
+    if (est.ocGrupo) { micro(est.ocGrupo === 'outras' ? 'Outras peças' : TG_GRUPOS[est.ocGrupo].rotulo, function () { escolherOcGrupo(est.ocGrupo); }); }
     if (est.novidades) { micro('Novidades', function () { est.novidades = false; desenhar(); }); }
     est.tamanhos.forEach(function (t) { micro('Tamanho ' + t, function () { escolherTamanho(t); }); });
     opC = est.cores.length ? tgPgOpcoesCor(baseItens()) : [];
@@ -11243,6 +11801,13 @@ function tgPgMontar(q, cat, res) {
     while (chipsLinha.firstChild) { chipsLinha.removeChild(chipsLinha.firstChild); }
     // os filtros aplicados (Tamanho, Cor, Novidades...) ficam na linha de microchips da barra grudada (pintarAtivos), nao aqui
     opCor = typeof tgPgOpcoesCor === 'function' ? tgPgOpcoesCor(baseItens()) : [];  // rotulos: lista completa
+    // v17: pagina de ocasiao/Outlet: "‹ Ocasiões" (volta para a pagina das ocasioes) e os grupos de peca que existem nela (3+ pecas)
+    if (baseFixa) {
+      if (ocId !== 'outlet') { chipsLinha.appendChild(el('a', { 'class': 'tg-busca-chip', href: urlBusca(TG_OC_HUB_ROTULO) }, ['‹ ' + TG_OC_HUB_ROTULO])); }
+      ocGrupos().forEach(function (gr) { chipsLinha.appendChild(chipBotao(gr.rotulo, est.ocGrupo === gr.id, function () { escolherOcGrupo(gr.id); })); });
+      if (!chipsLinha.firstChild) { chipsLinha.classList.add('tg-busca-oculto'); } else { chipsLinha.classList.remove('tg-busca-oculto'); }
+      return;
+    }
     // dentro de um grupo (Vestidos, Blusas, Calças), pela busca ou por chip: os chips passam a ser os do grupo
     gcs = null;
     try { if (gAtivo() && typeof tgChipsDoGrupo === 'function') { gcs = tgChipsDoGrupo(cat, gAtivo()); } } catch (e) { gcs = null; }
@@ -11263,12 +11828,16 @@ function tgPgMontar(q, cat, res) {
       if (c.novidades || c.href === '/novidades/') { nov = c; continue; }
       if (typeof c.consulta === 'string' && c.consulta) { ordemChips.push(c); }
     }
-    ordemChips = ordemChips.concat(ocas.filter(function (o) { return o && typeof o.rotulo === 'string' && typeof o.consulta === 'string' && o.consulta; }));
+    // v17: as ocasioes nao entram mais uma a uma aqui; ficam no chip Ocasioes (pagina propria) e no Outlet, os dois so com o arquivo das ocasioes no ar
     ordemChips.forEach(function (o) {
       var gid = typeof tgGrupoDaBusca === 'function' ? tgGrupoDaBusca(o.consulta) : '';
       chipsLinha.appendChild(chipBotao(o.rotulo, est.base === o.consulta, function () { if (gid) { entrarGrupo(gid); } else { escolherBase(o.consulta); } }));
     });
     if (conjOk) { chipsLinha.appendChild(el('a', { 'class': 'tg-busca-chip', href: urlBusca('conjuntos') }, ['Conjuntos'])); }
+    if (tgOcDadosAgora()) {
+      chipsLinha.appendChild(el('a', { 'class': 'tg-busca-chip', href: urlBusca(TG_OC_HUB_ROTULO) }, [TG_OC_HUB_ROTULO]));
+      if (tgOcDadosAgora().outlet) { chipsLinha.appendChild(el('a', { 'class': 'tg-busca-chip', href: urlBusca(TG_OC_OUTLET.rotulo) + '&tg_cat=ocasiao:outlet' }, [TG_OC_OUTLET.rotulo])); }
+    }
     if (nov) { chipsLinha.appendChild(chipBotao(nov.rotulo, est.novidades, function (b) { escolherNovidades(b); })); }
     if (!chipsLinha.firstChild) { chipsLinha.classList.add('tg-busca-oculto'); } else { chipsLinha.classList.remove('tg-busca-oculto'); }
   }
@@ -11337,17 +11906,20 @@ function tgPgMontar(q, cat, res) {
       })();
     }
   } catch (e) {}
-  if (res.ignoradas && res.ignoradas.length && res.consultaUsada) { aviso = tgAvisoIgnoradas(res, 'tg-busca-aviso-nome tg-busca-ignorou'); }
+  if (ocId) { aviso = null; }
+  else if (res.ignoradas && res.ignoradas.length && res.consultaUsada) { aviso = tgAvisoIgnoradas(res, 'tg-busca-aviso-nome tg-busca-ignorou'); }
   else if (res.tamanho) { aviso = tgAcAviso(res.tamanho); }
-  else if (!grupoQ && !tgPgCasaNome(q, itens.slice(0, 6))) { aviso = el('div', { 'class': 'tg-busca-aviso-nome', role: 'status' }, ['Não encontramos “' + String(q).trim().slice(0, 60) + '”. Veja peças com nome parecido:']); }
+  else if (!grupoQ && !tgPgCasaNome(res.consultaUsada || q, itens.slice(0, 6))) { aviso = el('div', { 'class': 'tg-busca-aviso-nome', role: 'status' }, ['Não encontramos “' + String(q).trim().slice(0, 60) + '”. Veja peças com nome parecido:']); }
   var precisaNov = urlLer();
   // chips acima da barra (Danilo, 24/11): ficam a vista, com respiro, e a barra (Ordenar, Tamanho, Cor, grade) gruda no topo ao rolar
-  filhos = [tgConselheira(), voce, contador, aviso, chipsLinha, barra, grade, vazio, mais, verNov];
-  raiz = el('section', { id: 'tg-busca-resultados', 'class': 'tg-busca-pagina', 'aria-label': 'Resultados da busca' }, filhos);
+  filhos = [tgConselheira(), voce, fraseOc, contador, aviso, chipsLinha, barra, grade, vazio, mais, verNov];
+  raiz = el('section', { id: 'tg-busca-resultados', 'class': 'tg-busca-pagina' + (ocId ? ' tg-busca-pagina-oc' : ''), 'aria-label': 'Resultados da busca' }, filhos);
   injetarEstilos();
   desenhar();
   destino.insertBefore(raiz, destino.firstChild || null);
   tgPgTopoBarra(raiz);
+  // v17: os chips Ocasioes e Outlet entram quando o arquivo das ocasioes chegar
+  try { if (!ocId && typeof obterOcasioes === 'function') { obterOcasioes().then(function (d) { if (d) { chips(); } }, function () {}); } } catch (e) {}
   // chip Conjuntos (so com a lista do Recom no ar e com pelo menos um par em estoque)
   try { tgConjuntosLista(cat).then(function (l) { if (l.length && (!gAtivo() || gAtivo() === 'blusas' || gAtivo() === 'calcas')) { conjOk = true; chips(); } }); } catch (e) {}
   if (precisaNov) {
@@ -11359,7 +11931,7 @@ function tgPgMontar(q, cat, res) {
   }
   // a nossa tela tem o proprio titulo e a propria paginacao: somem os titulos nativos e o "Mostrar mais produtos" da Nuvem
   tgRgEsconderNativos(false);
-  emitir('tg_busca_pagina_view', { results_count: itens.length, page_type: 'search' });
+  emitir('tg_busca_pagina_view', { results_count: itens.length, page_type: 'search', reason: ocId ? 'ocasiao:' + ocId : undefined });
   return true;
 }
 
@@ -11512,6 +12084,67 @@ function tgPgGradeColunas(atual, aoEscolher) {
 }
 
 // Alguma palavra digitada (3+ letras) aparece no texto das primeiras pecas? Se nenhuma aparece, a lista e "parecida", nao o que foi pedido.
+// ---------------------------------------------------------------- v17 (Danilo, 01/12): pagina de Ocasioes e paginas de cada ocasiao/Outlet (desktop)
+function tgOcEsperar(ms) {
+  return new Promise(function (ok) {
+    var t = setTimeout(function () { ok(null); }, ms);
+    try { obterOcasioes().then(function (d) { clearTimeout(t); ok(d); }, function () { clearTimeout(t); ok(null); }); } catch (e) { clearTimeout(t); ok(null); }
+  });
+}
+// Busca "Ocasiões": uma faixa por ocasiao, no formato da vitrine da busca inicial do desktop (titulo + frase a esquerda, "Ver todas" a direita,
+// 4 pecas lado a lado). "Ver todas" abre a pagina da ocasiao.
+var TG_OC_HUB_POR_FAIXA = 4;
+function tgOcMontarHub(cat, d) {
+  var destino = tgRgDestino(), mapa = tgGruposCores(cat), secs = [], total = 0, raiz, nativo;
+  if (!destino || !d) { return false; }
+  TG_OCASIOES_SITE.forEach(function (o) {
+    var its = tgItensDaOcasiao(cat, d, o.id).filter(function (p) { return urlProduto(p.s) && precoFinal(p); }), cards = [], i, c, link;
+    if (!its.length) { return; }
+    for (i = 0; i < its.length && cards.length < TG_OC_HUB_POR_FAIXA; i++) { c = tgRgCard(its[i], undefined, null, { mapa: mapa, posicao: i + 1 }); if (c) { cards.push(c); } }
+    if (!cards.length) { return; }
+    total += cards.length;
+    link = el('a', { 'class': 'tg-busca-tapete-todos', href: urlBusca(o.rotulo) + '&tg_cat=ocasiao:' + o.id }, ['Ver todas (' + its.length + ')']);
+    link.addEventListener('click', function () { try { tgMedirOrigem('ocasiao:' + o.id); emitir('tg_busca_tapete_todos', { reason: 'ocasiao:' + o.id }); } catch (e) {} });
+    secs.push(el('section', { 'class': 'tg-busca-tapete-secao tg-busca-oc-secao', 'data-secao': 'ocasiao_' + o.id }, [
+      el('div', { 'class': 'tg-busca-vt-topo' }, [el('div', { 'class': 'tg-busca-oc-cab' }, [el('h2', { 'class': 'tg-busca-secao-titulo' }, [o.rotulo]), el('p', { 'class': 'tg-busca-oc-frase' }, [o.frase])]), link]),
+      el('div', { 'class': 'tg-busca-vt-grade' }, cards)
+    ]));
+  });
+  if (!secs.length) { return false; }
+  raiz = el('section', { id: 'tg-busca-resultados', 'class': 'tg-busca-pagina tg-busca-oc-hub', 'aria-label': 'Ocasiões' }, [
+    el('h1', { 'class': 'tg-busca-voce' }, [el('strong', null, [TG_OC_HUB_ROTULO])]),
+    el('p', { 'class': 'tg-busca-oc-intro' }, ['Peças separadas para cada momento.']),
+    el('div', { 'class': 'tg-busca-tapete tg-busca-oc-faixas' }, secs)
+  ]);
+  injetarEstilos();
+  destino.insertBefore(raiz, destino.firstChild || null);
+  if (TG_PG_ESCONDE_NATIVO) { nativo = document.querySelector('.js-product-table'); if (nativo) { nativo.classList.add('tg-busca-nativo-oculto'); } }
+  tgRgEsconderNativos(false);
+  emitir('tg_busca_pagina_view', { results_count: total, page_type: 'search', reason: 'ocasioes' });
+  return true;
+}
+function tgOcDaUrl(q) {
+  var c;
+  try {
+    if (typeof TG_OC_HUB_ROTULO === 'undefined') { return null; }
+    if (normalizeText(q) === normalizeText(TG_OC_HUB_ROTULO)) { return { hub: true }; }
+    c = new URLSearchParams(window.location.search).get('tg_cat');
+    if (c && tgOcasiaoDaConsulta(c)) { return { ocasiao: tgOcasiaoDaConsulta(c) }; }
+  } catch (e) {}
+  return null;
+}
+function tgOcPagina(q, cat, pedido) {
+  return tgOcEsperar(TG_CAT_ESPERA_MS).then(function (d) {
+    var its, info;
+    if (!d) { return false; }
+    if (pedido.hub) { return tgOcMontarHub(cat, d); }
+    info = tgOcasiaoInfo(pedido.ocasiao);
+    its = tgItensDaOcasiao(cat, d, pedido.ocasiao);
+    if (!info || !its.length) { return false; }
+    return tgPgMontar(info.rotulo, cat, { results: its, selos: null, ocasiao: pedido.ocasiao, query: info.rotulo });
+  });
+}
+
 function tgPgCasaNome(q, itens) {
   var ws = normalizeText(q).split(' ').filter(function (w) { return w.length >= 3; }), i, j, k, txt, v;
   if (!ws.length || !itens.length) { return true; }
@@ -11570,7 +12203,10 @@ function ligarResgate() {
   q = String(new URLSearchParams(window.location.search).get('q') || '').trim().slice(0, 200);
   if (!q) { tgPend(false); return; }
   // busca curada: os blocos aparecem mesmo com a lista nativa na tela (so ai o catalogo e baixado com resultados nativos)
-  curada = tgEhBuscaCurada(q);
+  // v17: pagina de Ocasioes ou de uma ocasiao/Outlet (so nela o arquivo das ocasioes comeca a baixar junto com o catalogo; nas outras, depois da lista)
+  var ocPedido = tgOcDaUrl(q);
+  try { if (ocPedido && typeof obterOcasioes === 'function') { obterOcasioes(); } } catch (e) {}
+  curada = ocPedido ? false : tgEhBuscaCurada(q);
   // resultados novos: valem com a lista nativa na tela (a nossa a substitui); features.resultados === false volta ao comportamento antigo
   resultados = !curada && !(tgCtx && tgCtx.features && tgCtx.features.resultados === false);
   if (!curada && !resultados && document.querySelector('.js-product-table')) { tgPend(false); return; }
@@ -11595,6 +12231,14 @@ function ligarResgate() {
     return seguirBusca(cat, esg);
   }
   function seguirBusca(cat, esg) {
+    if (jaMontado()) { return; }
+    // v17: Ocasioes / ocasiao / Outlet; sem o arquivo das ocasioes (ou sem pecas), segue a busca de sempre pelo texto
+    if (resultados && ocPedido) {
+      return tgOcPagina(q, cat, ocPedido).then(function (ok) { if (!ok && !jaMontado()) { seguirBuscaTexto(cat, esg); } }, function () { if (!jaMontado()) { seguirBuscaTexto(cat, esg); } });
+    }
+    return seguirBuscaTexto(cat, esg);
+  }
+  function seguirBuscaTexto(cat, esg) {
     var res;
     if (jaMontado()) { return; }
     if (resultados) {
@@ -11720,6 +12364,17 @@ function obterEsgotados() {
     })['catch'](function () { return null; }) : Promise.resolve(null);
   }
   return tgEsgPromessa;
+}
+
+// Ocasioes e Outlet (v17): uma tentativa por pagina; falha = null em silencio (os chips de Ocasioes e Outlet somem, nada mais muda).
+// tgOcDados guarda a resposta para quem precisa dela na hora (lista-base da pagina de resultados).
+var tgOcPromessa = null;
+var tgOcDados = null;
+function obterOcasioes() {
+  if (!tgOcPromessa) {
+    tgOcPromessa = carregarOcasioes(tgCtx ? urlOcasioes(tgCtx.catalogo) : null, TG_CAT_TIMEOUT_MS).then(function (d) { tgOcDados = d || null; return tgOcDados; })['catch'](function () { return null; });
+  }
+  return tgOcPromessa;
 }
 
 function iniciarBusca() {

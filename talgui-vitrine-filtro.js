@@ -145,6 +145,7 @@
       var silhBonus = silhouetteScore(left.m.g, right.m.g) * 40;
       var distinctBonus = (left.m.bm && right.m.bm && left.m.bm !== right.m.bm) ? 55 : -75;
       var crossColorPen = sameColor ? 0 : -550;
+      var rolePen = (left.m.r < 0 ? 120 : 0) + (right.m.r < 0 ? 90 : 0);
 
       var pScore =
         Math.min(leadMetric(left), 620) * 0.95 +
@@ -155,7 +156,8 @@
         contrastBonus +
         silhBonus +
         distinctBonus +
-        crossColorPen;
+        crossColorPen -
+        rolePen;
 
       return {
         color: left.m.c,
@@ -179,7 +181,7 @@
         else discoveries.push(list[k]);
       }
 
-      if ((heroes.length === 0 || discoveries.length === 0) && list.length >= 2) {
+      if ((heroes.length === 0 || discoveries.length === 0 || heroes.length > Math.ceil(list.length * 0.6)) && list.length >= 2) {
         heroes = list.slice(0, Math.ceil(list.length / 2));
         discoveries = list.slice(Math.ceil(list.length / 2));
       }
@@ -349,12 +351,12 @@
       }
     }
 
-    // Camada 1: Elite (4-6 tamanhos ativos + miolo central íntegro + sem penalidade D-1/400 cliques)
+    // Camada 1: Elite (4-6 tamanhos ativos + miolo central íntegro — penalidades D-1/400 cliques atuam via score sem quebrar pares de cor)
     appendTier(entries.filter(function (e) {
-      return !used[e.id] && e.m.sz >= 4 && e.m.ci === 1 && e.m.r >= 0;
+      return !used[e.id] && e.m.sz >= 4 && e.m.ci === 1;
     }));
 
-    // Camada 2: Demais saudáveis (4-6t com penalidade residual ou sem miolo, ou 3t com miolo central)
+    // Camada 2: Demais saudáveis (4-6t sem miolo central, ou 3t com miolo central íntegro)
     appendTier(entries.filter(function (e) {
       return !used[e.id] && (e.m.sz >= 4 || (e.m.sz === 3 && e.m.ci === 1));
     }));
@@ -388,7 +390,7 @@
     } catch (_) {}
 
     var ctl = new AbortController();
-    var tm = setTimeout(function () { ctl.abort(); }, 850);
+    var tm = setTimeout(function () { ctl.abort(); }, 1450);
     return fetch(metaUrl, { credentials: 'omit', signal: ctl.signal })
       .then(function (r) {
         clearTimeout(tm);
@@ -416,7 +418,7 @@
 
   function fetchExtraPageCards(pageNum) {
     var ctl = new AbortController();
-    var tm = setTimeout(function () { ctl.abort(); }, 850);
+    var tm = setTimeout(function () { ctl.abort(); }, 1450);
     return fetch(buildPageUrl(pageNum), {
       credentials: 'same-origin',
       headers: { 'X-Requested-With': 'XMLHttpRequest' },

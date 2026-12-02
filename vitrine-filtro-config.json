@@ -1,9 +1,9 @@
 {
   "v": 1,
   "active": true,
-  "injetor": "3caff2ff835303e71bf60ade70cc3353c4560904",
-  "sri": "sha384-V72WZ1HlIgei8J3t2ec/8cRm7AAZhoj/gD9mbVdVXWSWkgrkzlQWjOGegb8Jyai2",
+  "injetor": "c87c0f34a810397a7c8dee8d1011c8ac28fa26c7",
+  "sri": "sha384-E2YKOYfnMVdiOtc2ifqgoxxGVwWPKfbS0jE+TT7t+AddjolthaZcm+g/mw9C1EJP",
   "min_loader": 1,
-  "meta": "3caff2ff835303e71bf60ade70cc3353c4560904",
+  "meta": "c87c0f34a810397a7c8dee8d1011c8ac28fa26c7",
   "features": {}
 }

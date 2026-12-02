@@ -1,7 +1,17 @@
 /*!
- * Talgui Storefront Strategic Filter Vitrine Engine v1.0.0 (talgui-vitrine-filtro.js)
+ * Talgui Storefront Strategic Filter Vitrine Engine v2.0.0 (talgui-vitrine-filtro.js)
  * Contrato: window.TG_VF_CTX (tg-vitrine-filtro.js.tpl @ tema Morelia)
- * Zero credenciais / Zero innerHTML não confiável — Reordena apenas nós nativos .js-item-product do tema.
+ *
+ * Novidades V2:
+ *   1. Ordenação de 100% dos produtos da página filtrada (fim da costura na pos. 32 / fim de HTTP 429):
+ *      - Páginas <= 12 págs (<= 144 itens): coleta 100% dos cards nativos via SSR paralelo e pagina em memória.
+ *      - Páginas > 12 págs (ex.: max_price=150 com 473 peças, Outlet amplo): filtra 100% do catálogo em estoque
+ *        direto do índice CDN em <15ms e materializa cards fiéis ao Morelia sob demanda no scroll (24 por lote).
+ *   2. Curadoria Visual Real (Mobile 2 col & Desktop 4 col):
+ *      - Coerência estrita de enquadramento corporal / silhueta por linha e quarteto (`fr`).
+ *      - Coerência de fundo fotográfico de estúdio (`bg`: Branco Frio vs Editorial Areia vs Externo).
+ *      - 26 subtons cromáticos (`sc`), separação Liso vs Estampado (`pat`) e pontes harmônicas sem choque cromático.
+ *      - Pareamento HERO (#Esquerda) + CARONA (#Direita) com peso promocional calibrado no Outlet.
  */
 (function () {
   'use strict';
@@ -18,118 +28,169 @@
 
   var tStart = Date.now();
   var off = typeof ctx.off === 'function' ? ctx.off : function () { ctx.liberar(); };
+  var CDN_IMG_BASE = 'https://acdn-us.mitiendanube.com/stores/007/014/041/products/';
 
-  var COLOR_ANALOGOUS = {
-    'Amarelo': ['Bege', 'Off White', 'Marrom', 'Laranja'],
-    'Azul': ['Off White', 'Cinza', 'Preto', 'Roxo/Lilás'],
-    'Verde': ['Bege', 'Off White', 'Marrom', 'Azul'],
-    'Rosa': ['Vermelho/Vinho', 'Off White', 'Bege', 'Roxo/Lilás'],
-    'Vermelho/Vinho': ['Rosa', 'Marrom', 'Preto', 'Roxo/Lilás'],
-    'Marrom': ['Bege', 'Amarelo', 'Off White', 'Vermelho/Vinho'],
-    'Bege': ['Marrom', 'Off White', 'Amarelo', 'Verde'],
-    'Off White': ['Bege', 'Preto', 'Azul', 'Cinza'],
-    'Preto': ['Cinza', 'Off White', 'Vermelho/Vinho', 'Azul'],
-    'Cinza': ['Preto', 'Off White', 'Azul', 'Roxo/Lilás'],
-    'Laranja': ['Amarelo', 'Vermelho/Vinho', 'Marrom', 'Bege'],
-    'Roxo/Lilás': ['Rosa', 'Azul', 'Preto', 'Vermelho/Vinho']
+  var IGNORED_QUERY_RE = /^(utm_|ux|fbclid$|gclid$|gbraid$|wbraid$|msclkid$|ttclid$|srsltid$|mc_|_ga|_gl$|mpage$|page$|results_only$|nc$|preview$|menu$|live|busca_nativa$|tg_|sort_by$)/i;
+
+  var PALETTE_BRIDGES = {
+    'NEUTRO_ESCURO': { 'NEUTRO_CLARO': 115, 'TERROSO': 85, 'AZUL_PROFUNDO': 90, 'PASTEL_FRIO': 70, 'VINHO_INTENSO': 75 },
+    'NEUTRO_CLARO': { 'NEUTRO_ESCURO': 115, 'TERROSO': 125, 'AZUL_PROFUNDO': 115, 'PASTEL_FRIO': 125, 'VERDE_BOTANICO': 105, 'SOLAR': 105, 'ROSA_QUENTE': 90, 'VINHO_INTENSO': 80 },
+    'TERROSO': { 'NEUTRO_CLARO': 125, 'NEUTRO_ESCURO': 85, 'SOLAR': 95, 'VERDE_BOTANICO': 85, 'VINHO_INTENSO': 60 },
+    'AZUL_PROFUNDO': { 'NEUTRO_CLARO': 115, 'PASTEL_FRIO': 105, 'NEUTRO_ESCURO': 90 },
+    'PASTEL_FRIO': { 'NEUTRO_CLARO': 125, 'AZUL_PROFUNDO': 105, 'VERDE_BOTANICO': 80, 'SOLAR': 75 },
+    'VERDE_BOTANICO': { 'NEUTRO_CLARO': 105, 'TERROSO': 85, 'PASTEL_FRIO': 80, 'SOLAR': 65 },
+    'ROSA_QUENTE': { 'NEUTRO_CLARO': 90, 'VINHO_INTENSO': 85, 'PASTEL_FRIO': 65 },
+    'VINHO_INTENSO': { 'NEUTRO_ESCURO': 75, 'NEUTRO_CLARO': 80, 'ROSA_QUENTE': 85, 'TERROSO': 60 },
+    'SOLAR': { 'NEUTRO_CLARO': 105, 'TERROSO': 95, 'PASTEL_FRIO': 75, 'VERDE_BOTANICO': 65 },
+    'ESTAMPADO': { 'NEUTRO_ESCURO': 70, 'NEUTRO_CLARO': 70, 'TERROSO': 70 }
   };
 
-  function isTopGroup(g) {
-    return g === 'Blusas' || g === 'Croppeds' || g === 'Corsets' || g === 'Regatas' || g === 'Camisas' || g === 'Bodies' || g === 'Coletes' || g === 'Blazers';
+  function normToken(s) {
+    return String(s || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim();
   }
 
-  function isBottomGroup(g) {
-    return g === 'Calças' || g === 'Calça Jeans' || g === 'Calça Alfaiataria' || g === 'Calça' || g === 'Saias' || g === 'Shorts';
+  function formatBRL(val) {
+    var num = Math.round((Number(val) || 0) * 100) / 100;
+    var parts = num.toFixed(2).split('.');
+    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    return 'R$' + parts[0] + ',' + parts[1];
   }
 
-  function silhouetteScore(g1, g2) {
-    if (!g1 || !g2) return 0.5;
-    if (g1 === g2) return 2;
-    if ((isTopGroup(g1) && isBottomGroup(g2)) || (isBottomGroup(g1) && isTopGroup(g2))) return 1.5;
-    if (g1.indexOf('Vestido') === 0 && g2.indexOf('Vestido') === 0) return 1.2;
-    return 0.3;
-  }
-
-  function fallbackMetaFromCard(cardEl, idx) {
-    var titleEl = cardEl.querySelector('.js-item-name, [aria-label], img[alt]');
-    var name = '';
-    if (titleEl) {
-      name = titleEl.getAttribute('aria-label') || titleEl.getAttribute('alt') || titleEl.textContent || '';
+  function isColorClash(m1, m2) {
+    var c1 = m1.c, c2 = m2.c;
+    if ((c1 === 'Verde' && (c2 === 'Vermelho/Vinho' || m2.sc === 'Pink' || c2 === 'Roxo/Lilás')) ||
+        (c2 === 'Verde' && (c1 === 'Vermelho/Vinho' || m1.sc === 'Pink' || c1 === 'Roxo/Lilás'))) {
+      return true;
     }
+    if ((m1.sc === 'Pink' && (c2 === 'Amarelo' || c2 === 'Laranja' || m2.sc === 'Caramelo')) ||
+        (m2.sc === 'Pink' && (c1 === 'Amarelo' || c1 === 'Laranja' || m1.sc === 'Caramelo'))) {
+      return true;
+    }
+    if ((c1 === 'Roxo/Lilás' && (c2 === 'Amarelo' || c2 === 'Laranja' || c2 === 'Marrom')) ||
+        (c2 === 'Roxo/Lilás' && (c1 === 'Amarelo' || c1 === 'Laranja' || c1 === 'Marrom'))) {
+      return true;
+    }
+    return false;
+  }
+
+  function pairColorHarmony(m1, m2) {
+    if (m1.pat !== m2.pat) return -520;
+    if (m1.sc === m2.sc) return 340;
+    if (isColorClash(m1, m2)) return -900;
+    if (m1.c === m2.c && m1.c !== 'Outros') {
+      return Math.abs((m1.gL || 1) - (m2.gL || 1)) <= 1 ? 185 : 70;
+    }
+    if (m1.cf && m1.cf === m2.cf) return 115;
+    var bridge = (PALETTE_BRIDGES[m1.cf] && PALETTE_BRIDGES[m1.cf][m2.cf]) || 0;
+    if (bridge >= 95) return 55;
+    return -380;
+  }
+
+  function pairBgHarmony(m1, m2) {
+    var bg1 = m1.bg !== undefined ? m1.bg : 0;
+    var bg2 = m2.bg !== undefined ? m2.bg : 0;
+    var t1 = m1.bgT !== undefined ? m1.bgT : 8;
+    var t2 = m2.bgT !== undefined ? m2.bgT : 8;
+    if (bg1 === bg2) {
+      return 230 - Math.abs(t1 - t2) * 16;
+    }
+    // Choque direto entre estúdio branco frio (0) e editorial areia quente (1)
+    if ((bg1 === 0 && bg2 === 1) || (bg1 === 1 && bg2 === 0)) return -310;
+    return -190;
+  }
+
+  function pairFramingHarmony(m1, m2) {
+    if (m1.g && m1.g === m2.g) return 250;
+    if (m1.fr && m1.fr === m2.fr) return 145;
+    // Silhuetas vizinhas só em último caso (vestido curto com midi, ou blusa estruturada com regata, ou calça com saia)
+    if ((m1.fr === 'VC' && m2.fr === 'VL') || (m1.fr === 'VL' && m2.fr === 'VC')) return -220;
+    if ((m1.fr === 'BA' && m2.fr === 'BL') || (m1.fr === 'BL' && m2.fr === 'BA')) return -240;
+    if ((m1.fr === 'CL' && m2.fr === 'SC') || (m1.fr === 'SC' && m2.fr === 'CL')) return -260;
+    // Veto absoluto a Top + Bottom ou Vestido + Saia/Short na mesma fileira
+    return -1100;
+  }
+
+  function normalizeMeta(raw, cardEl, idx) {
+    if (raw && raw.sc && raw.fr) return raw;
+    if (raw) {
+      return {
+        c: raw.c || 'Outros',
+        sc: raw.sc || raw.c || 'Outros',
+        cf: raw.cf || 'NEUTRO_CLARO',
+        pat: raw.pat || 0,
+        bg: raw.bg !== undefined ? raw.bg : 0,
+        bgT: raw.bgT !== undefined ? raw.bgT : 8,
+        gL: raw.gL !== undefined ? raw.gL : 1,
+        fr: raw.fr || 'BA',
+        g: raw.g || 'Blusas',
+        bm: raw.bm || '',
+        sz: raw.sz !== undefined ? raw.sz : 3,
+        ci: raw.ci !== undefined ? raw.ci : 1,
+        r: raw.r !== undefined ? raw.r : 0,
+        hs: raw.hs || 200,
+        ds: raw.ds || 200,
+        os: raw.os || 200
+      };
+    }
+
+    var titleEl = cardEl ? cardEl.querySelector('.js-item-name, [aria-label], img[alt]') : null;
+    var name = titleEl ? (titleEl.textContent || titleEl.getAttribute('aria-label') || titleEl.getAttribute('alt') || '') : '';
     var n = String(name).trim().toLowerCase();
-    var color = 'Outros';
-    if (/preta|preto|black/.test(n)) color = 'Preto';
-    else if (/off[\s-]?white|branca|branco|cru|p[eé]rola/.test(n)) color = 'Off White';
-    else if (/mostarda|amarel|manteiga|lima|dourad/.test(n)) color = 'Amarelo';
-    else if (/azul|marinho|celeste|jeans|denim|petr[oó]leo/.test(n)) color = 'Azul';
-    else if (/verde|militar|menta|oliva|pistache|esmeralda/.test(n)) color = 'Verde';
-    else if (/rosa|pink|f[uú]csia|magenta|ros[eê]|coral/.test(n)) color = 'Rosa';
-    else if (/vermelh|vinho|bord[oô]|marsala|cereja|terracota/.test(n)) color = 'Vermelho/Vinho';
-    else if (/marrom|chocolate|caf[eé]|caramelo|camel|tabaco|on[cç]a|animal print/.test(n)) color = 'Marrom';
-    else if (/bege|areia|nude|caqui|champagne|aveia|fendi/.test(n)) color = 'Bege';
-    else if (/cinza|chumbo|mescla|prata/.test(n)) color = 'Cinza';
-    else if (/laranja|tangerina|p[eê]ssego/.test(n)) color = 'Laranja';
-    else if (/lil[aá]s|roxo|roxa|lavanda|violeta|ameixa/.test(n)) color = 'Roxo/Lilás';
+    var fr = 'BA', g = 'Blusas';
+    if (/macaquinho/.test(n)) { fr = 'VC'; g = 'Macaquinho'; }
+    else if (/macac[aã]o/.test(n)) { fr = 'VL'; g = 'Macacão'; }
+    else if (/vestido|chemise/.test(n)) {
+      if (/longo|midi|m[ií]di/.test(n)) { fr = 'VL'; g = 'Vestido Midi'; }
+      else { fr = 'VC'; g = 'Vestido Curto'; }
+    } else if (/conjunto/.test(n)) { fr = 'CJ'; g = 'Conjuntos'; }
+    else if (/cal[cç]a|pantalona|pantacourt/.test(n)) { fr = 'CL'; g = 'Calça Alfaiataria'; }
+    else if (/saia/.test(n) && !/short/.test(n)) { fr = 'SC'; g = 'Saias'; }
+    else if (/short|bermuda/.test(n)) { fr = 'SC'; g = 'Shorts'; }
+    else if (/cropped|corset|regata|body|^top\b/.test(n)) { fr = 'BL'; g = 'Regatas'; }
 
-    // Inspecionar data-variants se existir no card para contar tamanhos com stock > 0
-    var activeSizes = 3;
-    var coreIntact = 1;
-    var cont = cardEl.querySelector('[data-variants]');
-    if (cont) {
-      try {
-        var vars = JSON.parse(cont.getAttribute('data-variants') || '[]');
-        var szSet = {};
-        for (var i = 0; i < vars.length; i++) {
-          if ((Number(vars[i].stock) || 0) > 0 && vars[i].available !== false) {
-            var opt = String(vars[i].option1 || vars[i].option0 || '').toUpperCase().trim();
-            if (opt) szSet[opt] = true;
-          }
-        }
-        var szKeys = Object.keys(szSet);
-        activeSizes = szKeys.length;
-        var hasNum = szKeys.some(function (s) { return /^(34|36|38|40|42|44|46)$/.test(s); });
-        coreIntact = hasNum
-          ? (szSet['38'] && szSet['40'] ? 1 : 0)
-          : (szSet['M'] && (szSet['P'] || szSet['G']) ? 1 : 0);
-      } catch (_) {}
-    }
+    var c = 'Outros', sc = 'Off White', cf = 'NEUTRO_CLARO';
+    if (/preta|preto/.test(n)) { c = 'Preto'; sc = 'Preto'; cf = 'NEUTRO_ESCURO'; }
+    else if (/off[\s-]?white|branca|branco|cru/.test(n)) { c = 'Off White'; sc = 'Off White'; cf = 'NEUTRO_CLARO'; }
+    else if (/marinho|petr[oó]leo/.test(n)) { c = 'Azul'; sc = 'Marinho'; cf = 'AZUL_PROFUNDO'; }
+    else if (/azul\s*claro|celeste/.test(n)) { c = 'Azul'; sc = 'Azul Claro'; cf = 'PASTEL_FRIO'; }
+    else if (/azul|jeans/.test(n)) { c = 'Azul'; sc = 'Azul Royal'; cf = 'AZUL_PROFUNDO'; }
+    else if (/verde\s*claro|menta|pistache/.test(n)) { c = 'Verde'; sc = 'Verde Claro'; cf = 'PASTEL_FRIO'; }
+    else if (/militar|oliva|verde/.test(n)) { c = 'Verde'; sc = 'Verde Oliva'; cf = 'VERDE_BOTANICO'; }
+    else if (/marrom|chocolate|caf[eé]|caramelo/.test(n)) { c = 'Marrom'; sc = 'Marrom Escuro'; cf = 'TERROSO'; }
+    else if (/bege|areia|nude|camel|caqui/.test(n)) { c = 'Bege'; sc = 'Bege Claro'; cf = 'NEUTRO_CLARO'; }
+    else if (/pink|f[uú]csia/.test(n)) { c = 'Rosa'; sc = 'Pink'; cf = 'ROSA_QUENTE'; }
+    else if (/rosa|ros[eê]/.test(n)) { c = 'Rosa'; sc = 'Rosa Claro'; cf = 'PASTEL_FRIO'; }
+    else if (/vermelh|vinho|bord[oô]/.test(n)) { c = 'Vermelho/Vinho'; sc = 'Vinho'; cf = 'VINHO_INTENSO'; }
+    else if (/amarel|manteiga|mostarda/.test(n)) { c = 'Amarelo'; sc = 'Amarelo Claro'; cf = 'SOLAR'; }
 
-    var words = n.split(/\s+/);
-    var bm = words.slice(0, 2).join(' ');
-    var baseScore = activeSizes * 32 + (coreIntact ? 35 : 0) + Math.max(0, 40 - idx);
+    var szCount = cardEl ? cardEl.querySelectorAll('.tg-sizes span, .item-sizes .size-block:not(.-no-stock)').length : 3;
+    if (!szCount) szCount = 3;
+    var scBase = szCount * 32 + 40;
     return {
-      c: color,
-      g: 'Geral',
-      bm: bm,
-      sz: activeSizes,
-      ci: coreIntact,
-      r: idx < 12 ? 1 : 0,
-      hs: baseScore,
-      ds: baseScore,
-      os: baseScore
+      c: c, sc: sc, cf: cf, pat: /estampad|on[cç]a|po[aá]|listrad/.test(n) ? 1 : 0,
+      bg: 0, bgT: 8, gL: 1, fr: fr, g: g,
+      bm: n.split(/\s+/).slice(0, 2).join(' '),
+      sz: szCount, ci: szCount >= 4 ? 1 : 0, r: idx < 12 ? 1 : 0,
+      hs: scBase, ds: scBase, os: scBase
     };
   }
 
-  function pairAndInterleaveTier(entries, isOutlet) {
-    if (entries.length <= 1) return entries.slice();
-
-    var byColor = {};
-    for (var i = 0; i < entries.length; i++) {
-      var col = entries[i].m.c || 'Outros';
-      if (!byColor[col]) byColor[col] = [];
-      byColor[col].push(entries[i]);
-    }
-
-    var candidatePairs = [];
-    var leftovers = [];
+  function curateBandV2(bandEntries, isOutlet) {
+    if (bandEntries.length <= 1) return bandEntries.slice();
 
     function leadMetric(e) {
       return isOutlet ? e.m.os : e.m.hs;
     }
+    function rightMetric(e) {
+      return isOutlet ? e.m.os : e.m.ds;
+    }
 
-    function buildPair(a, b, isTrueContrast) {
-      var aHero = a.m.r === 1;
-      var bHero = b.m.r === 1;
+    function makePairObj(a, b) {
+      var aHero = a.m.r === 1, bHero = b.m.r === 1;
       var aFirst = (aHero !== bHero)
         ? aHero
         : (leadMetric(a) !== leadMetric(b) ? leadMetric(a) > leadMetric(b) : a.origIdx <= b.origIdx);
@@ -138,247 +199,659 @@
 
       var minSz = Math.min(left.m.sz, right.m.sz);
       var sumSz = left.m.sz + right.m.sz;
-      var sameColor = left.m.c === right.m.c;
-      var fullGradeBonus = minSz >= 6 ? 380 : (minSz === 5 ? 260 : (minSz === 4 ? 75 : 0));
-      var coreBonus = (left.m.ci && right.m.ci) ? 65 : 0;
-      var contrastBonus = isTrueContrast ? 150 : 0;
-      var silhBonus = silhouetteScore(left.m.g, right.m.g) * 40;
-      var distinctBonus = (left.m.bm && right.m.bm && left.m.bm !== right.m.bm) ? 55 : -75;
-      var crossColorPen = sameColor ? 0 : -550;
-      var rolePen = (left.m.r < 0 ? 120 : 0) + (right.m.r < 0 ? 90 : 0);
+      var colH = pairColorHarmony(left.m, right.m);
+      var bgH = pairBgHarmony(left.m, right.m);
+      var frH = pairFramingHarmony(left.m, right.m);
+      var grdB = (minSz >= 6 ? 260 : (minSz === 5 ? 190 : (minSz === 4 ? 95 : 0))) + (sumSz * 28);
+      var coreB = (left.m.ci && right.m.ci) ? 55 : 0;
+      var contrastB = (left.m.r === 1 && right.m.r === 0) ? 95 : 0;
+      var distB = (left.m.bm && right.m.bm && left.m.bm !== right.m.bm) ? 60 : -95;
+      var penR = (left.m.r < 0 ? 110 : 0) + (right.m.r < 0 ? 75 : 0);
 
-      var pScore =
-        Math.min(leadMetric(left), 620) * 0.95 +
-        (isOutlet ? right.m.os * 0.65 : right.m.ds * 0.65) +
-        (sumSz * 42) +
-        fullGradeBonus +
-        coreBonus +
-        contrastBonus +
-        silhBonus +
-        distinctBonus +
-        crossColorPen -
-        rolePen;
+      var commScore = Math.min(leadMetric(left), 540) * 0.55 + Math.min(rightMetric(right), 460) * 0.35;
+      var totalScore = commScore + colH + bgH + frH + grdB + coreB + contrastB + distB - penR;
 
       return {
-        color: left.m.c,
-        group: left.m.g,
         p1: left,
         p2: right,
-        pairScore: pScore
+        fr: left.m.fr,
+        g: left.m.g,
+        bg: left.m.bg,
+        bgT: left.m.bgT,
+        sc: left.m.sc,
+        c: left.m.c,
+        cf: left.m.cf,
+        pat: left.m.pat,
+        pure: left.m.sc === right.m.sc && left.m.bg === right.m.bg && left.m.fr === right.m.fr,
+        pairScore: totalScore
       };
     }
 
-    var colorKeys = Object.keys(byColor);
-    for (var cIdx = 0; cIdx < colorKeys.length; cIdx++) {
-      var list = byColor[colorKeys[cIdx]].slice().sort(function (a, b) {
+    // 1. Agrupar por Família de Enquadramento Corporal (`fr`) para nunca misturar Top + Bottom ou Vestido + Saia
+    var byFraming = {};
+    for (var i = 0; i < bandEntries.length; i++) {
+      var fKey = bandEntries[i].m.fr || 'BA';
+      if (!byFraming[fKey]) byFraming[fKey] = [];
+      byFraming[fKey].push(bandEntries[i]);
+    }
+
+    var allPairs = [];
+    var crossFramingSingletons = [];
+
+    var frKeys = Object.keys(byFraming);
+    for (var fk = 0; fk < frKeys.length; fk++) {
+      var fPool = byFraming[frKeys[fk]].slice().sort(function (a, b) {
         return leadMetric(b) - leadMetric(a) || a.origIdx - b.origIdx;
       });
 
-      var heroes = [];
-      var discoveries = [];
-      for (var k = 0; k < list.length; k++) {
-        if (list[k].m.r === 1) heroes.push(list[k]);
-        else discoveries.push(list[k]);
+      var usedInFr = {};
+
+      // Passagem 1A: Pares Puros (mesmo subtom `sc` + mesmo fundo `bg` + mesmo `pat`) com Hero + Carona
+      var bucketMap = {};
+      for (var bi = 0; bi < fPool.length; bi++) {
+        var e = fPool[bi];
+        var bKey = e.m.sc + '|' + e.m.bg + '|' + e.m.pat;
+        if (!bucketMap[bKey]) bucketMap[bKey] = [];
+        bucketMap[bKey].push(e);
       }
 
-      if ((heroes.length === 0 || discoveries.length === 0 || heroes.length > Math.ceil(list.length * 0.6)) && list.length >= 2) {
-        heroes = list.slice(0, Math.ceil(list.length / 2));
-        discoveries = list.slice(Math.ceil(list.length / 2));
-      }
+      var bKeys = Object.keys(bucketMap);
+      for (var bk = 0; bk < bKeys.length; bk++) {
+        var bList = bucketMap[bKeys[bk]];
+        if (bList.length < 2) continue;
 
-      discoveries.sort(function (a, b) {
-        var sb = isOutlet ? b.m.os : b.m.ds;
-        var sa = isOutlet ? a.m.os : a.m.ds;
-        return sb - sa || a.origIdx - b.origIdx;
-      });
-
-      var used = {};
-      for (var hIdx = 0; hIdx < heroes.length; hIdx++) {
-        var h = heroes[hIdx];
-        if (used[h.id]) continue;
-        var bestJ = -1;
-        var bestMatch = -1e9;
-        for (var dIdx = 0; dIdx < discoveries.length; dIdx++) {
-          var candD = discoveries[dIdx];
-          if (used[candD.id]) continue;
-          var dist = (h.m.bm && candD.m.bm && h.m.bm !== candD.m.bm) ? 120 : -80;
-          var silh = silhouetteScore(h.m.g, candD.m.g) * 45;
-          var grd = Math.min(h.m.sz, candD.m.sz) * 35 + candD.m.sz * 20;
-          var baseD = isOutlet ? candD.m.os : candD.m.ds;
-          var sc = baseD + dist + silh + grd;
-          if (sc > bestMatch) {
-            bestMatch = sc;
-            bestJ = dIdx;
-          }
+        var heroes = [], caronas = [];
+        for (var x = 0; x < bList.length; x++) {
+          if (bList[x].m.r === 1) heroes.push(bList[x]);
+          else caronas.push(bList[x]);
         }
-        if (bestJ !== -1) {
-          var chosenD = discoveries[bestJ];
-          used[h.id] = true;
-          used[chosenD.id] = true;
-          candidatePairs.push(buildPair(h, chosenD, true));
+        if (heroes.length === 0 || caronas.length === 0 || heroes.length > Math.ceil(bList.length * 0.6)) {
+          heroes = bList.slice(0, Math.ceil(bList.length / 2));
+          caronas = bList.slice(Math.ceil(bList.length / 2));
         }
-      }
+        caronas.sort(function (a, b) { return rightMetric(b) - rightMetric(a); });
 
-      var rem = [];
-      for (var rIdx = 0; rIdx < list.length; rIdx++) {
-        if (!used[list[rIdx].id]) rem.push(list[rIdx]);
-      }
-      while (rem.length >= 2) {
-        var anchor = rem.shift();
-        var pIdx = -1;
-        for (var q = 0; q < rem.length; q++) {
-          if (rem[q].m.bm !== anchor.m.bm && silhouetteScore(anchor.m.g, rem[q].m.g) >= 1.2) {
-            pIdx = q;
-            break;
-          }
-        }
-        if (pIdx === -1) {
-          for (var q2 = 0; q2 < rem.length; q2++) {
-            if (rem[q2].m.bm !== anchor.m.bm) {
-              pIdx = q2;
-              break;
+        for (var hi = 0; hi < heroes.length; hi++) {
+          var h = heroes[hi];
+          if (usedInFr[h.id]) continue;
+          var bestCi = -1, bestVal = -1e9;
+          for (var ci = 0; ci < caronas.length; ci++) {
+            var cd = caronas[ci];
+            if (usedInFr[cd.id] || cd.id === h.id) continue;
+            var subMatch = (h.m.g === cd.m.g ? 140 : 0) +
+              (h.m.bm !== cd.m.bm ? 110 : -90) +
+              Math.min(h.m.sz, cd.m.sz) * 30 -
+              Math.abs((h.m.bgT || 8) - (cd.m.bgT || 8)) * 12 +
+              rightMetric(cd) * 0.35;
+            if (subMatch > bestVal) {
+              bestVal = subMatch;
+              bestCi = ci;
             }
           }
+          if (bestCi !== -1) {
+            var chosenC = caronas[bestCi];
+            usedInFr[h.id] = true;
+            usedInFr[chosenC.id] = true;
+            allPairs.push(makePairObj(h, chosenC));
+          }
         }
-        if (pIdx === -1) pIdx = rem.length - 1;
-        var partner = rem.splice(pIdx, 1)[0];
-        candidatePairs.push(buildPair(anchor, partner, false));
-      }
-      if (rem.length === 1) leftovers.push(rem[0]);
-    }
 
-    leftovers.sort(function (a, b) { return leadMetric(b) - leadMetric(a); });
-    var usedLeft = {};
-    for (var li = 0; li < leftovers.length; li++) {
-      var la = leftovers[li];
-      if (usedLeft[la.id]) continue;
-      var anal = COLOR_ANALOGOUS[la.m.c] || [];
-      var bestLj = -1;
-      var bestLScore = -1e9;
-      for (var lj = li + 1; lj < leftovers.length; lj++) {
-        var lb = leftovers[lj];
-        if (usedLeft[lb.id]) continue;
-        var cMatch = la.m.c === lb.m.c ? 90 : (anal.indexOf(lb.m.c) !== -1 ? 55 : 0);
-        var sMatch = silhouetteScore(la.m.g, lb.m.g) * 30;
-        var dMatch = la.m.bm !== lb.m.bm ? 25 : -30;
-        if (cMatch + sMatch + dMatch > bestLScore) {
-          bestLScore = cMatch + sMatch + dMatch;
-          bestLj = lj;
+        // Parear pares restantes dentro do mesmo bucket puro
+        var remPure = [];
+        for (var rp = 0; rp < bList.length; rp++) {
+          if (!usedInFr[bList[rp].id]) remPure.push(bList[rp]);
+        }
+        while (remPure.length >= 2) {
+          var a1 = remPure.shift();
+          var pick = 0;
+          for (var rq = 0; rq < remPure.length; rq++) {
+            if (remPure[rq].m.bm !== a1.m.bm && remPure[rq].m.g === a1.m.g) { pick = rq; break; }
+          }
+          var a2 = remPure.splice(pick, 1)[0];
+          usedInFr[a1.id] = true;
+          usedInFr[a2.id] = true;
+          allPairs.push(makePairObj(a1, a2));
         }
       }
-      if (bestLj !== -1) {
-        var chosenLb = leftovers[bestLj];
-        usedLeft[la.id] = true;
-        usedLeft[chosenLb.id] = true;
-        candidatePairs.push(buildPair(la, chosenLb, false));
+
+      // Passagem 1B: Sobras ímpares da mesma silhueta -> pareamento tonal harmônico + mesmo fundo de estúdio
+      var remFr = [];
+      for (var rf = 0; rf < fPool.length; rf++) {
+        if (!usedInFr[fPool[rf].id]) remFr.push(fPool[rf]);
+      }
+      while (remFr.length >= 2) {
+        var seed = remFr.shift();
+        var bestIdx = 0;
+        var bestCompat = -1e9;
+        for (var rj = 0; rj < remFr.length; rj++) {
+          var cand = remFr[rj];
+          var compat =
+            pairColorHarmony(seed.m, cand.m) * 1.25 +
+            pairBgHarmony(seed.m, cand.m) * 1.15 +
+            (seed.m.g === cand.m.g ? 120 : 0) +
+            (seed.m.bm !== cand.m.bm ? 45 : -60) +
+            Math.min(seed.m.sz, cand.m.sz) * 20;
+          if (compat > bestCompat) {
+            bestCompat = compat;
+            bestIdx = rj;
+          }
+        }
+        var partner = remFr.splice(bestIdx, 1)[0];
+        allPairs.push(makePairObj(seed, partner));
+      }
+      if (remFr.length === 1) {
+        crossFramingSingletons.push(remFr[0]);
       }
     }
 
+    // Passagem 1C: Raríssimos singletons ímpares residuais entre silhuetas vizinhas (vão para o fim da banda)
+    while (crossFramingSingletons.length >= 2) {
+      var s1 = crossFramingSingletons.shift();
+      var bIdx = 0, bSc = -1e9;
+      for (var si = 0; si < crossFramingSingletons.length; si++) {
+        var s2 = crossFramingSingletons[si];
+        var sc = pairFramingHarmony(s1.m, s2.m) + pairColorHarmony(s1.m, s2.m) + pairBgHarmony(s1.m, s2.m);
+        if (sc > bSc) { bSc = sc; bIdx = si; }
+      }
+      var sPartner = crossFramingSingletons.splice(bIdx, 1)[0];
+      var crossPair = makePairObj(s1, sPartner);
+      crossPair.pairScore -= 600; // Garantir que fique no final da respectiva camada de grade
+      allPairs.push(crossPair);
+    }
+
+    // 2. Sequenciamento em Quartetos Harmônicos (Desktop 4 colunas = 2 pares da mesma silhueta e mesmo fundo!)
+    var distinctFramings = frKeys.length;
     var orderedPairs = [];
     var usedPair = {};
-    var colorCount = {};
-    var groupCount = {};
+    var subtoneCount = {};
+    var framingRunCount = 0;
 
-    while (orderedPairs.length < candidatePairs.length) {
-      var bestP = -1;
+    while (orderedPairs.length < allPairs.length) {
+      var bestPi = -1;
       var bestEff = -1e9;
       var prev = orderedPairs.length > 0 ? orderedPairs[orderedPairs.length - 1] : null;
       var prev2 = orderedPairs.length > 1 ? orderedPairs[orderedPairs.length - 2] : null;
+      var isSecondHalfOfDesktopRow = (orderedPairs.length % 2 === 1);
 
-      for (var pi = 0; pi < candidatePairs.length; pi++) {
+      for (var pi = 0; pi < allPairs.length; pi++) {
         if (usedPair[pi]) continue;
-        var cand = candidatePairs[pi];
-        if (prev && cand.color === prev.color) continue;
-        var cPen = (colorCount[cand.color] || 0) * 18 + (prev2 && cand.color === prev2.color ? 28 : 0);
-        var gPen = (groupCount[cand.group] || 0) * 10 + (prev && cand.group === prev.group ? 20 : 0);
-        var eff = cand.pairScore - cPen - gPen;
+        var cp = allPairs[pi];
+        var eff = cp.pairScore;
+
+        // Priorizar fortemente pares puros antes de pares tonais mistos
+        if (cp.pure) eff += 190;
+
+        if (prev) {
+          // Evitar repetição consecutiva do exato mesmo subtom
+          if (cp.sc === prev.sc) eff -= 520;
+          else if (cp.c === prev.c && cp.c !== 'Outros') eff -= 140;
+
+          // Evitar choque cromático direto entre fileiras / metade da linha Desktop
+          if (isColorClash(cp.p1.m, prev.p2.m)) eff -= 480;
+
+          var palBridge = (cp.cf === prev.cf)
+            ? 95
+            : ((PALETTE_BRIDGES[prev.cf] && PALETTE_BRIDGES[prev.cf][cp.cf]) || 0);
+          eff += palBridge;
+
+          if (isSecondHalfOfDesktopRow) {
+            // Na mesma linha de 4 cards do Desktop (e bloco de 2 linhas Mobile):
+            // Exigir MESMA silhueta (`fr`) e MESMO fundo fotográfico (`bg`)!
+            if (cp.fr === prev.fr) eff += 340;
+            else eff -= 380;
+
+            if (cp.g === prev.g) eff += 95;
+
+            if (cp.bg === prev.bg) eff += 240 - Math.abs((cp.bgT || 8) - (prev.bgT || 8)) * 12;
+            else eff -= 290;
+          } else {
+            // Início de uma nova linha de 4 cards (novo Quarteto / Cápsula):
+            // Em vitrines multimodelo (max_price=150, Outlet), alternar cápsulas de silhueta com ritmo editorial!
+            if (distinctFramings >= 2) {
+              if (cp.fr === prev.fr && framingRunCount >= 2) eff -= 165;
+            }
+            // Manter transição suave de fundo de estúdio para não piscar Branco/Areia a cada linha
+            if (cp.bg === prev.bg) eff += 95;
+          }
+        }
+
+        if (prev2 && cp.sc === prev2.sc) eff -= 85;
+        eff -= (subtoneCount[cp.sc] || 0) * 16;
+
         if (eff > bestEff) {
           bestEff = eff;
-          bestP = pi;
+          bestPi = pi;
         }
       }
-      if (bestP === -1) {
-        for (var fb = 0; fb < candidatePairs.length; fb++) {
-          if (!usedPair[fb]) { bestP = fb; break; }
+
+      if (bestPi === -1) {
+        for (var fb = 0; fb < allPairs.length; fb++) {
+          if (!usedPair[fb]) { bestPi = fb; break; }
         }
       }
-      usedPair[bestP] = true;
-      var sel = candidatePairs[bestP];
-      orderedPairs.push(sel);
-      colorCount[sel.color] = (colorCount[sel.color] || 0) + 1;
-      groupCount[sel.group] = (groupCount[sel.group] || 0) + 1;
+
+      usedPair[bestPi] = true;
+      var chosen = allPairs[bestPi];
+      if (prev && chosen.fr === prev.fr) framingRunCount++;
+      else framingRunCount = 1;
+      orderedPairs.push(chosen);
+      subtoneCount[chosen.sc] = (subtoneCount[chosen.sc] || 0) + 1;
     }
 
     var flat = [];
     for (var oi = 0; oi < orderedPairs.length; oi++) {
       flat.push(orderedPairs[oi].p1, orderedPairs[oi].p2);
     }
-    for (var sl = 0; sl < leftovers.length; sl++) {
-      if (!usedLeft[leftovers[sl].id]) flat.push(leftovers[sl]);
+    for (var cs = 0; cs < crossFramingSingletons.length; cs++) {
+      flat.push(crossFramingSingletons[cs]);
     }
     return flat;
   }
 
-  function orderAllFilteredEntries(entries, isOutlet) {
+  function orderAllFilteredEntriesV2(entries, isOutlet) {
     var used = {};
     var finalOrder = [];
 
-    function appendTier(tierList) {
-      var pool = tierList.slice();
-      if (finalOrder.length % 2 === 1 && pool.length > 0) {
-        var oddPrev = finalOrder.pop();
-        var mIdx = -1;
-        for (var i = 0; i < pool.length; i++) {
-          if (pool[i].m.c === oddPrev.m.c && pool[i].m.bm !== oddPrev.m.bm) { mIdx = i; break; }
+    function runBand(pred) {
+      var sub = [];
+      for (var i = 0; i < entries.length; i++) {
+        if (!used[entries[i].id] && pred(entries[i])) {
+          sub.push(entries[i]);
         }
-        if (mIdx === -1) {
-          for (var j = 0; j < pool.length; j++) {
-            if (pool[j].m.c === oddPrev.m.c) { mIdx = j; break; }
-          }
-        }
-        if (mIdx === -1) mIdx = 0;
-        var part = pool.splice(mIdx, 1)[0];
-        used[part.id] = true;
-        var oddLead = isOutlet ? oddPrev.m.os : oddPrev.m.hs;
-        var partLead = isOutlet ? part.m.os : part.m.hs;
-        if (oddLead >= partLead) finalOrder.push(oddPrev, part);
-        else finalOrder.push(part, oddPrev);
       }
-      var paired = pairAndInterleaveTier(pool, isOutlet);
-      for (var k = 0; k < paired.length; k++) {
-        used[paired[k].id] = true;
-        finalOrder.push(paired[k]);
+      if (!sub.length) return;
+
+      // Se a banda anterior terminou ímpar, absorver o último item para fechar par harmônico
+      if (finalOrder.length % 2 === 1) {
+        var prevOdd = finalOrder.pop();
+        sub.unshift(prevOdd);
+      }
+
+      var curated = curateBandV2(sub, isOutlet);
+      for (var k = 0; k < curated.length; k++) {
+        used[curated[k].id] = true;
+        finalOrder.push(curated[k]);
       }
     }
 
-    // Camada 1: Elite (4-6 tamanhos ativos + miolo central íntegro — penalidades D-1/400 cliques atuam via score sem quebrar pares de cor)
-    appendTier(entries.filter(function (e) {
-      return !used[e.id] && e.m.sz >= 4 && e.m.ci === 1;
-    }));
+    // Banda 1: Grade Completa Editorial (4 a 6 tamanhos com miolo central P/M ou 38/40 íntegro)
+    runBand(function (e) { return e.m.sz >= 4 && e.m.ci === 1; });
 
-    // Camada 2: Demais saudáveis (4-6t sem miolo central, ou 3t com miolo central íntegro)
-    appendTier(entries.filter(function (e) {
-      return !used[e.id] && (e.m.sz >= 4 || (e.m.sz === 3 && e.m.ci === 1));
-    }));
+    // Banda 2: Grade Saudável Complementar (4+ tamanhos sem miolo ou 3 tamanhos com miolo central íntegro)
+    runBand(function (e) { return e.m.sz >= 4 || (e.m.sz === 3 && e.m.ci === 1); });
 
-    // Camada 3: 3 tamanhos parciais
-    appendTier(entries.filter(function (e) {
-      return !used[e.id] && e.m.sz === 3;
-    }));
+    // Banda 3: 3 tamanhos parciais
+    runBand(function (e) { return e.m.sz === 3; });
 
-    // Camada 4: Grades quebradas (1 a 2 tamanhos) e esgotados — final absoluto
-    appendTier(entries.filter(function (e) {
-      return !used[e.id] && e.m.sz === 2;
-    }));
-    appendTier(entries.filter(function (e) {
-      return !used[e.id];
-    }));
+    // Banda 4: Grades quebradas de 2 tamanhos (rodapé)
+    runBand(function (e) { return e.m.sz === 2; });
+
+    // Banda 5: Última peça residual (1 tamanho / sem estoque) — final absoluto da página
+    runBand(function () { return true; });
 
     return finalOrder;
   }
 
+  function inspectUrlFilters() {
+    var u = new URL(w.location.href);
+    var pathClean = u.pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
+    var segs = pathClean ? pathClean.split('/') : [];
+    var catHandle = segs.length > 0 ? segs[segs.length - 1] : '';
+    var isAllProductsRoot = (catHandle === 'produtos' || catHandle === '');
+
+    var catIdFromDom = null;
+    var firstCatLink = d.querySelector('.js-product-table a[href*="entry_category_id="]');
+    if (firstCatLink) {
+      var cidMatch = String(firstCatLink.getAttribute('href') || '').match(/entry_category_id=(\d+)/);
+      if (cidMatch) catIdFromDom = cidMatch[1];
+    }
+
+    var filters = {
+      catToken: isAllProductsRoot ? null : (catIdFromDom || catHandle),
+      catHandleFallback: isAllProductsRoot ? null : catHandle,
+      mCategoria: null,
+      maxPrice: null,
+      minPrice: null,
+      tamanhos: null,
+      cores: null,
+      hasUnknownFilter: false
+    };
+
+    u.searchParams.forEach(function (val, key) {
+      if (!val || IGNORED_QUERY_RE.test(key)) return;
+      var kLow = normToken(key);
+      if (kLow === 'm_categoria') {
+        filters.mCategoria = val.split('|').map(normToken).filter(Boolean);
+      } else if (kLow === 'max_price' || kLow === 'price_max') {
+        var mx = parseFloat(String(val).replace(',', '.'));
+        if (!isNaN(mx) && mx > 0) filters.maxPrice = mx;
+      } else if (kLow === 'min_price' || kLow === 'price_min') {
+        var mn = parseFloat(String(val).replace(',', '.'));
+        if (!isNaN(mn) && mn >= 0) filters.minPrice = mn;
+      } else if (kLow === 'tamanho' || kLow === 'size') {
+        filters.tamanhos = val.split('|').map(function (s) { return s.trim().toUpperCase(); }).filter(Boolean);
+      } else if (kLow === 'cor' || kLow === 'color') {
+        filters.cores = val.split('|').map(normToken).filter(Boolean);
+      } else {
+        filters.hasUnknownFilter = true;
+      }
+    });
+
+    return filters;
+  }
+
+  function matchCatalogFromCdn(metaItems, filters) {
+    var matched = [];
+    var ids = Object.keys(metaItems);
+    for (var i = 0; i < ids.length; i++) {
+      var pid = ids[i];
+      var m = metaItems[pid];
+      // Apenas itens com estoque e dados completos de card
+      if (!m || !m.p || !m.s || !m.i1 || m.sz <= 0) continue;
+
+      if (filters.catToken) {
+        var ch = m.ch || [];
+        if (ch.indexOf(filters.catToken) === -1 &&
+            (!filters.catHandleFallback || ch.indexOf(filters.catHandleFallback) === -1)) {
+          continue;
+        }
+      }
+
+      if (filters.mCategoria && filters.mCategoria.length > 0) {
+        var itemMc = normToken(m.mc || '');
+        var okMc = false;
+        for (var c = 0; c < filters.mCategoria.length; c++) {
+          var targetMc = filters.mCategoria[c];
+          if (itemMc === targetMc ||
+              (targetMc === 'short' && itemMc === 'shorts') ||
+              (targetMc === 'shorts' && itemMc === 'short') ||
+              (targetMc === 'blusa' && itemMc === 'camisa')) {
+            okMc = true;
+            break;
+          }
+        }
+        if (!okMc) continue;
+      }
+
+      if (filters.maxPrice !== null && m.p > filters.maxPrice + 0.01) continue;
+      if (filters.minPrice !== null && m.p < filters.minPrice - 0.01) continue;
+
+      if (filters.tamanhos && filters.tamanhos.length > 0) {
+        var vsArr = String(m.vs || '').split(',');
+        var okSz = false;
+        for (var s = 0; s < filters.tamanhos.length; s++) {
+          if (vsArr.indexOf(filters.tamanhos[s]) !== -1) { okSz = true; break; }
+        }
+        if (!okSz) continue;
+      }
+
+      if (filters.cores && filters.cores.length > 0) {
+        var vcNorm = normToken((m.vc || '') + ' ' + (m.sc || '') + ' ' + (m.c || ''));
+        var okCor = false;
+        for (var cl = 0; cl < filters.cores.length; cl++) {
+          if (vcNorm.indexOf(filters.cores[cl]) !== -1) { okCor = true; break; }
+        }
+        if (!okCor) continue;
+      }
+
+      matched.push({ id: pid, m: m });
+    }
+    return matched;
+  }
+
+  function makeImageSrcset(imgSuffix) {
+    var full = imgSuffix.indexOf('http') === 0 ? imgSuffix : (CDN_IMG_BASE + imgSuffix);
+    var stem = full.replace(/-\d+-\d+\.(jpg|jpeg|png|webp)(\?.*)?$/i, '');
+    if (stem === full) return full + ' 480w';
+    return (
+      stem + '-240-0.webp 240w, ' +
+      stem + '-320-0.webp 320w, ' +
+      stem + '-480-0.webp 480w, ' +
+      stem + '-640-0.webp 640w, ' +
+      stem + '-1024-1024.webp 1024w'
+    );
+  }
+
+  function createInstallmentsEl(instCount, instValStr) {
+    var wrap = d.createElement('div');
+    wrap.className = 'js-max-installments-container js-max-installments item-installments mt-2';
+    var inner = d.createElement('div');
+    inner.className = 'js-max-installments product-installments installment-no-interest';
+
+    var sAmt = d.createElement('span');
+    sAmt.className = 'js-installment-amount product-installment-amount';
+    sAmt.textContent = String(instCount);
+
+    var sMid = d.createElement('span');
+    var sSep = d.createElement('span');
+    sSep.className = 'installment-short-separator';
+    sSep.textContent = 'x ';
+    sMid.appendChild(sSep);
+    sMid.appendChild(d.createTextNode('de '));
+
+    var sVal = d.createElement('span');
+    sVal.className = 'js-installment-price product-installment-value';
+    sVal.textContent = instValStr;
+
+    var sEnd = d.createElement('span');
+    sEnd.textContent = ' sem juros';
+
+    inner.appendChild(sAmt);
+    inner.appendChild(sMid);
+    inner.appendChild(sVal);
+    inner.appendChild(sEnd);
+    wrap.appendChild(inner);
+    return wrap;
+  }
+
+  function materializeCardFromTemplate(templateCard, pid, m) {
+    var card = templateCard.cloneNode(true);
+    card.setAttribute('data-product-id', pid);
+    card.setAttribute('data-store', 'product-item-' + pid);
+    card.setAttribute('data-component-value', pid);
+
+    var qs = card.querySelector('.js-quickshop-container');
+    if (qs) {
+      qs.removeAttribute('data-variants');
+      qs.setAttribute('data-quickshop-id', 'quick' + pid);
+    }
+
+    var ld = card.querySelector('script[type="application/ld+json"]');
+    if (ld && ld.parentNode) ld.parentNode.removeChild(ld);
+
+    var hiddenVariants = card.querySelector('.js-item-variants');
+    if (hiddenVariants && hiddenVariants.parentNode) hiddenVariants.parentNode.removeChild(hiddenVariants);
+
+    var prodUrl = '/produtos/' + m.s + '/';
+    var links = card.querySelectorAll('a');
+    for (var i = 0; i < links.length; i++) {
+      links[i].setAttribute('href', prodUrl);
+      links[i].setAttribute('title', m.n);
+      links[i].setAttribute('aria-label', m.n);
+    }
+
+    var pad = card.querySelector('.js-item-image-padding');
+    if (pad) {
+      pad.setAttribute('data-store', 'product-item-image-' + pid);
+      pad.style.paddingBottom = (m.ar || 125) + '%';
+    }
+
+    var imgWrap = card.querySelector('.item-image');
+    var imgs = card.querySelectorAll('img.js-item-image');
+    var imgPrimary = imgs[0] || card.querySelector('img');
+    var imgSecondary = imgs.length > 1 ? imgs[1] : null;
+    var placeholderSrc = imgPrimary ? (imgPrimary.getAttribute('src') || '') : '';
+
+    if (imgPrimary) {
+      var srcset1 = makeImageSrcset(m.i1);
+      imgPrimary.setAttribute('alt', m.n);
+      imgPrimary.setAttribute('data-srcset', srcset1);
+      imgPrimary.removeAttribute('srcset');
+      if (placeholderSrc && placeholderSrc.indexOf('empty-placeholder') !== -1) {
+        imgPrimary.setAttribute('src', placeholderSrc);
+      }
+      imgPrimary.classList.remove('lazyloaded');
+      imgPrimary.classList.add('lazyload');
+    }
+
+    if (m.i2) {
+      if (imgWrap) imgWrap.classList.add('js-item-with-secondary-image');
+      if (imgPrimary) imgPrimary.classList.add('item-image-primary');
+      if (!imgSecondary && imgPrimary && imgPrimary.parentNode) {
+        imgSecondary = imgPrimary.cloneNode(false);
+        imgSecondary.className = 'js-item-image js-item-image-secondary lazyautosizes lazyload img-absolute img-absolute-centered fade-in item-image-secondary';
+        imgSecondary.style.display = 'none';
+        imgPrimary.parentNode.appendChild(imgSecondary);
+      }
+      if (imgSecondary) {
+        imgSecondary.setAttribute('alt', m.n);
+        imgSecondary.setAttribute('data-srcset', makeImageSrcset(m.i2));
+        imgSecondary.removeAttribute('srcset');
+      }
+    } else {
+      if (imgWrap) imgWrap.classList.remove('js-item-with-secondary-image');
+      if (imgSecondary && imgSecondary.parentNode) imgSecondary.parentNode.removeChild(imgSecondary);
+    }
+
+    // Limpar flags específicas de outro produto
+    var pFlags = card.querySelector('.product-flags');
+    if (pFlags) pFlags.textContent = '';
+    var tgSits = card.querySelectorAll('.tg-sit, .tg-pct');
+    for (var ts = 0; ts < tgSits.length; ts++) {
+      if (tgSits[ts].parentNode) tgSits[ts].parentNode.removeChild(tgSits[ts]);
+    }
+
+    var discPct = (m.cp && m.cp > m.p) ? Math.round(((m.cp - m.p) / m.cp) * 100) : 0;
+    var labelsBox = card.querySelector('.labels');
+    var offerLabel = card.querySelector('.js-offer-label');
+    if (discPct > 0) {
+      if (!offerLabel && labelsBox) {
+        offerLabel = d.createElement('div');
+        offerLabel.className = 'js-offer-label label label-accent mb-2';
+        labelsBox.insertBefore(offerLabel, labelsBox.firstChild);
+      }
+      if (offerLabel) {
+        offerLabel.classList.remove('tg-promo');
+        offerLabel.style.display = '';
+        offerLabel.textContent = '';
+        var sMenos = d.createElement('span');
+        sMenos.className = 'tg-menos';
+        sMenos.textContent = '-';
+        var sPct = d.createElement('span');
+        sPct.className = 'js-offer-percentage';
+        sPct.textContent = String(discPct);
+        offerLabel.appendChild(sMenos);
+        offerLabel.appendChild(sPct);
+        offerLabel.appendChild(d.createTextNode('% OFF'));
+      }
+    } else if (offerLabel) {
+      offerLabel.style.display = 'none';
+    }
+
+    // Grade de tamanhos no hover (.item-sizes) e inline (?ux=3 .tg-sizes)
+    var allSz = m.as ? m.as.split(',').filter(Boolean) : [];
+    var availSz = m.vs ? m.vs.split(',').filter(Boolean) : [];
+    var availMap = {};
+    for (var av = 0; av < availSz.length; av++) availMap[availSz[av]] = true;
+
+    var itemSizes = card.querySelector('.item-sizes');
+    if (itemSizes && allSz.length > 0) {
+      itemSizes.textContent = '';
+      var disp = allSz.slice(0, 7);
+      for (var ds = 0; ds < disp.length; ds++) {
+        var blk = d.createElement('div');
+        if (ds === 6 && allSz.length > 7) {
+          blk.className = 'size-block -last';
+          blk.textContent = '+';
+        } else {
+          blk.className = 'size-block' + (availMap[disp[ds]] ? '' : ' -no-stock');
+          blk.textContent = disp[ds];
+        }
+        itemSizes.appendChild(blk);
+      }
+    }
+
+    var tgSizes = card.querySelector('.tg-sizes');
+    if (tgSizes) {
+      tgSizes.textContent = '';
+      for (var uz = 0; uz < availSz.length; uz++) {
+        var sp = d.createElement('span');
+        sp.textContent = availSz[uz];
+        tgSizes.appendChild(sp);
+      }
+    }
+
+    var nameEl = card.querySelector('.js-item-name');
+    if (nameEl) {
+      nameEl.textContent = m.n;
+      nameEl.setAttribute('data-store', 'product-item-name-' + pid);
+    }
+
+    var priceEl = card.querySelector('.js-price-display');
+    if (priceEl) {
+      priceEl.textContent = formatBRL(m.p);
+      priceEl.setAttribute('data-product-price', String(Math.round(m.p * 100)));
+      if (discPct > 0) priceEl.classList.add('item-price-sale');
+      else priceEl.classList.remove('item-price-sale');
+    }
+
+    var cmpEl = card.querySelector('.js-compare-price-display');
+    if (cmpEl) {
+      if (discPct > 0) {
+        cmpEl.textContent = formatBRL(m.cp);
+        cmpEl.style.display = 'inline-block';
+      } else {
+        cmpEl.style.display = 'none';
+      }
+    }
+
+    var pixEl = card.querySelector('.tg-pix');
+    if (pixEl) {
+      pixEl.textContent = formatBRL(Math.round(m.p * 95) / 100) + ' no Pix';
+    }
+
+    var instCount = Math.min(5, Math.floor(m.p / 70));
+    var instWrap = card.querySelector('.js-max-installments-container');
+    var priceContainer = card.querySelector('.item-price-container');
+    if (instCount >= 2) {
+      var instValStr = formatBRL(m.p / instCount);
+      if (instWrap) {
+        instWrap.style.display = '';
+        var amtSpan = instWrap.querySelector('.js-installment-amount');
+        var valSpan = instWrap.querySelector('.js-installment-price');
+        if (amtSpan) amtSpan.textContent = String(instCount);
+        if (valSpan) valSpan.textContent = instValStr;
+      } else if (priceContainer) {
+        priceContainer.appendChild(createInstallmentsEl(instCount, instValStr));
+      }
+    } else if (instWrap) {
+      instWrap.style.display = 'none';
+    }
+
+    return card;
+  }
+
+  function hydrateCardsVisibilityAndImages(cards, forceUnveilCount) {
+    for (var i = 0; i < cards.length; i++) {
+      var card = cards[i];
+      card.classList.add('is-inViewport');
+      if (i < forceUnveilCount) {
+        var imgs = card.querySelectorAll('img[data-srcset]');
+        for (var j = 0; j < imgs.length; j++) {
+          var img = imgs[j];
+          if (img.classList.contains('js-item-image-secondary')) continue;
+          if (w.lazySizes && w.lazySizes.loader && typeof w.lazySizes.loader.unveil === 'function') {
+            w.lazySizes.loader.unveil(img);
+          } else if (!img.getAttribute('srcset')) {
+            img.setAttribute('srcset', img.getAttribute('data-srcset'));
+          }
+        }
+      }
+    }
+  }
+
   function fetchMetaMap(metaUrl) {
-    var cacheKey = 'tg_vf_meta_v1';
+    var cacheKey = 'tg_vf_meta_v2';
     try {
       var raw = w.sessionStorage && w.sessionStorage.getItem(cacheKey);
       if (raw) {
@@ -390,7 +863,7 @@
     } catch (_) {}
 
     var ctl = new AbortController();
-    var tm = setTimeout(function () { ctl.abort(); }, 1450);
+    var tm = setTimeout(function () { ctl.abort(); }, 2200);
     return fetch(metaUrl, { credentials: 'omit', signal: ctl.signal })
       .then(function (r) {
         clearTimeout(tm);
@@ -416,9 +889,9 @@
     return u.pathname + '?' + u.searchParams.toString();
   }
 
-  function fetchExtraPageCards(pageNum) {
+  function fetchExtraPageCards(pageNum, timeoutMs) {
     var ctl = new AbortController();
-    var tm = setTimeout(function () { ctl.abort(); }, 1450);
+    var tm = setTimeout(function () { ctl.abort(); }, timeoutMs || 1800);
     return fetch(buildPageUrl(pageNum), {
       credentials: 'same-origin',
       headers: { 'X-Requested-With': 'XMLHttpRequest' },
@@ -440,71 +913,158 @@
     });
   }
 
-  function hydrateCardsVisibilityAndImages(cards) {
-    for (var i = 0; i < cards.length; i++) {
-      var card = cards[i];
-      card.classList.add('is-inViewport');
-      // Nas primeiras 4 fileiras Mobile (8 cards), destravar srcset imediatamente para pintura instantânea
-      if (i < 8) {
-        var imgs = card.querySelectorAll('img[data-srcset]');
-        for (var j = 0; j < imgs.length; j++) {
-          var img = imgs[j];
-          if (w.lazySizes && w.lazySizes.loader && typeof w.lazySizes.loader.unveil === 'function') {
-            w.lazySizes.loader.unveil(img);
-          } else if (!img.getAttribute('srcset')) {
-            img.setAttribute('srcset', img.getAttribute('data-srcset'));
-          }
-        }
-      }
+  function readExpectedTotalItems(defaultCount) {
+    var numEl = d.querySelector('.category-control-count-number');
+    if (numEl) {
+      var n = parseInt(String(numEl.textContent || '').replace(/\D+/g, ''), 10);
+      if (!isNaN(n) && n > 0) return n;
     }
+    var barEl = d.querySelector('.tg-bar-qtd');
+    if (barEl) {
+      var n2 = parseInt(String(barEl.textContent || '').replace(/\D+/g, ''), 10);
+      if (!isNaN(n2) && n2 > 0) return n2;
+    }
+    return defaultCount;
   }
 
-  function installScrollPaginationSync(gridEl, seenIds, extraPagesLoaded, reachedEnd) {
-    if (reachedEnd) {
-      var lm = d.querySelectorAll('.js-load-more, #js-infinite-scroll-spinner');
-      for (var i = 0; i < lm.length; i++) {
-        lm[i].style.display = 'none';
+  function installVirtualCuratedPagination(gridEl, orderedList, initialBatchSize, templateCard, hasFullPageCoverage, seenIds, ssrPagesFetched) {
+    var renderedCursor = 0;
+
+    function renderNextChunk(chunkSize) {
+      if (renderedCursor >= orderedList.length) return 0;
+      var end = Math.min(orderedList.length, renderedCursor + chunkSize);
+      var frag = d.createDocumentFragment();
+      var newCards = [];
+
+      for (var i = renderedCursor; i < end; i++) {
+        var item = orderedList[i];
+        var cardNode = item.el || materializeCardFromTemplate(templateCard, item.id, item.m);
+        item.el = cardNode;
+        newCards.push(cardNode);
+        frag.appendChild(cardNode);
       }
-    } else if (extraPagesLoaded > 0 && w.XMLHttpRequest && !w.__TG_VF_XHR_PATCHED__) {
-      w.__TG_VF_XHR_PATCHED__ = true;
-      var origOpen = w.XMLHttpRequest.prototype.open;
-      w.XMLHttpRequest.prototype.open = function (method, url) {
-        try {
-          if (typeof url === 'string' && url.indexOf('results_only=true') !== -1 && /[?&]page=(\d+)/.test(url)) {
-            var full = new URL(url, w.location.origin);
-            if (full.pathname === w.location.pathname) {
-              var p = parseInt(full.searchParams.get('page'), 10);
-              if (p >= 2) {
-                full.searchParams.set('page', String(p + extraPagesLoaded));
-                arguments[1] = full.pathname + full.search;
-              }
-            }
-          }
-        } catch (_) {}
-        return origOpen.apply(this, arguments);
-      };
+      renderedCursor = end;
+      gridEl.appendChild(frag);
+      hydrateCardsVisibilityAndImages(newCards, chunkSize <= 36 ? 8 : 6);
+      return newCards.length;
     }
 
-    if (w.MutationObserver) {
-      var obs = new MutationObserver(function (mutations) {
-        for (var m = 0; m < mutations.length; m++) {
-          var added = mutations[m].addedNodes;
-          for (var n = 0; n < added.length; n++) {
-            var node = added[n];
-            if (!node || node.nodeType !== 1) continue;
-            if (node.matches && node.matches('.js-item-product[data-product-id]')) {
-              var pid = String(node.getAttribute('data-product-id') || '');
-              if (pid && seenIds[pid]) {
-                if (node.parentNode) node.parentNode.removeChild(node);
-              } else if (pid) {
-                seenIds[pid] = true;
-                node.classList.add('is-inViewport');
+    // Limpar cards atuais do grid e inserir o lote inicial curado (36 peças = 9 linhas Desktop / 18 linhas Mobile)
+    var currentCards = gridEl.querySelectorAll('.js-item-product');
+    for (var r = 0; r < currentCards.length; r++) {
+      if (currentCards[r].parentNode === gridEl) {
+        gridEl.removeChild(currentCards[r]);
+      }
+    }
+    renderNextChunk(initialBatchSize);
+
+    if (hasFullPageCoverage) {
+      // Desativar completamente a paginação crua da NuvemShop para nunca injetar páginas desordenadas!
+      var nativeControls = d.querySelectorAll('.js-load-more, #js-infinite-scroll-spinner');
+      for (var nc = 0; nc < nativeControls.length; nc++) {
+        nativeControls[nc].style.display = 'none';
+      }
+
+      if (w.XMLHttpRequest && !w.__TG_VF_BLOCK_NATIVE_SCROLL__) {
+        w.__TG_VF_BLOCK_NATIVE_SCROLL__ = true;
+        var origOpen = w.XMLHttpRequest.prototype.open;
+        var origSend = w.XMLHttpRequest.prototype.send;
+        w.XMLHttpRequest.prototype.open = function (method, url) {
+          this.__tgBlockNative = false;
+          if (typeof url === 'string' && url.indexOf('results_only=true') !== -1) {
+            try {
+              var full = new URL(url, w.location.origin);
+              if (full.pathname === w.location.pathname) {
+                this.__tgBlockNative = true;
+              }
+            } catch (_) {}
+          }
+          return origOpen.apply(this, arguments);
+        };
+        w.XMLHttpRequest.prototype.send = function () {
+          if (this.__tgBlockNative) return;
+          return origSend.apply(this, arguments);
+        };
+      }
+
+      // Sentinela de rolagem suave que materializa +24 cards já ordenados da memória em <2ms
+      if (renderedCursor < orderedList.length) {
+        var sentinel = d.createElement('div');
+        sentinel.setAttribute('data-tg-vf-sentinel', '1');
+        sentinel.style.cssText = 'width:100%;height:4px;clear:both;';
+        if (gridEl.parentNode) {
+          gridEl.parentNode.insertBefore(sentinel, gridEl.nextSibling);
+        }
+
+        if (w.IntersectionObserver) {
+          var io = new IntersectionObserver(function (entriesIo) {
+            for (var e = 0; e < entriesIo.length; e++) {
+              if (entriesIo[e].isIntersecting) {
+                renderNextChunk(24);
+                if (renderedCursor >= orderedList.length) {
+                  io.disconnect();
+                  if (sentinel.parentNode) sentinel.parentNode.removeChild(sentinel);
+                }
+              }
+            }
+          }, { rootMargin: '950px 0px' });
+          io.observe(sentinel);
+        }
+
+        // Fallback por evento scroll para navegadores ou testes automatizados
+        var onScroll = function () {
+          if (renderedCursor >= orderedList.length) {
+            w.removeEventListener('scroll', onScroll);
+            return;
+          }
+          var rect = gridEl.getBoundingClientRect();
+          if (rect.bottom - w.innerHeight < 1100) {
+            renderNextChunk(24);
+          }
+        };
+        w.addEventListener('scroll', onScroll, { passive: true });
+      }
+    } else {
+      // Fallback para URLs com filtros customizados desconhecidos >12 páginas
+      if (ssrPagesFetched > 0 && w.XMLHttpRequest && !w.__TG_VF_XHR_OFFSET__) {
+        w.__TG_VF_XHR_OFFSET__ = true;
+        var origOpen2 = w.XMLHttpRequest.prototype.open;
+        w.XMLHttpRequest.prototype.open = function (method, url) {
+          try {
+            if (typeof url === 'string' && url.indexOf('results_only=true') !== -1 && /[?&]page=(\d+)/.test(url)) {
+              var full2 = new URL(url, w.location.origin);
+              if (full2.pathname === w.location.pathname) {
+                var p = parseInt(full2.searchParams.get('page'), 10);
+                if (p >= 2) {
+                  full2.searchParams.set('page', String(p + ssrPagesFetched));
+                  arguments[1] = full2.pathname + full2.search;
+                }
+              }
+            }
+          } catch (_) {}
+          return origOpen2.apply(this, arguments);
+        };
+      }
+      if (w.MutationObserver) {
+        var mo = new MutationObserver(function (mutations) {
+          for (var m = 0; m < mutations.length; m++) {
+            var added = mutations[m].addedNodes;
+            for (var n = 0; n < added.length; n++) {
+              var node = added[n];
+              if (node && node.nodeType === 1 && node.matches && node.matches('.js-item-product[data-product-id]')) {
+                var pid = String(node.getAttribute('data-product-id') || '');
+                if (pid && seenIds[pid]) {
+                  if (node.parentNode) node.parentNode.removeChild(node);
+                } else if (pid) {
+                  seenIds[pid] = true;
+                  node.classList.add('is-inViewport');
+                }
               }
             }
           }
-        }
-      });
-      obs.observe(gridEl, { childList: true });
+        });
+        mo.observe(gridEl, { childList: true });
+      }
     }
   }
 
@@ -521,13 +1081,21 @@
       return;
     }
 
+    var templateCard = page1Nodes[0].cloneNode(true);
     var hasLoadMore = !!d.querySelector('.js-load-more') && page1Nodes.length >= 12;
-    var isRootProdutos = w.location.pathname.indexOf('/produtos') === 0;
-    var maxTargetPage = hasLoadMore ? (isRootProdutos ? 5 : 4) : 1;
+    var expectedTotal = readExpectedTotalItems(page1Nodes.length);
+    var estPages = hasLoadMore ? Math.max(2, Math.ceil(expectedTotal / 12)) : 1;
+    var urlFilters = inspectUrlFilters();
+
+    // Estratégia Híbrida V2:
+    // - Até 12 páginas (ex.: Novidades->Vestidos com 135 itens = 12 págs): busca 100% dos cards nativos via SSR paralelo!
+    // - Mais de 12 páginas (ex.: max_price=150 com 474 itens = 40 págs, /sale/ amplo): usa 100% do catálogo CDN instantâneo (<15ms, 0 HTTP 429)!
+    var useFullCdnCatalog = estPages > 12 && !urlFilters.hasUnknownFilter;
+    var ssrTargetMaxPage = useFullCdnCatalog ? 1 : Math.min(estPages, 12);
 
     var extraPromises = [];
-    for (var p = 2; p <= maxTargetPage; p++) {
-      extraPromises.push(fetchExtraPageCards(p));
+    for (var p = 2; p <= ssrTargetMaxPage; p++) {
+      extraPromises.push(fetchExtraPageCards(p, 1950));
     }
 
     Promise.all([
@@ -539,41 +1107,91 @@
         );
       }))
     ]).then(function (res) {
-      var metaItems = res[0] || {};
+      var metaItems = res[0];
       var pageResults = res[1] || [];
 
-      var allCards = page1Nodes.slice();
-      var extraPagesLoaded = 0;
-      var reachedEnd = !hasLoadMore;
+      var page1ById = {};
+      for (var p1 = 0; p1 < page1Nodes.length; p1++) {
+        var pid1 = String(page1Nodes[p1].getAttribute('data-product-id') || '').trim();
+        if (pid1) page1ById[pid1] = page1Nodes[p1];
+      }
 
-      // Aceitar páginas contíguas a partir da página 2 para nunca saltar uma página na paginação infinita
-      for (var i = 0; i < pageResults.length; i++) {
-        if (!pageResults[i].ok) break;
-        extraPagesLoaded++;
-        var pCards = pageResults[i].cards;
-        for (var c = 0; c < pCards.length; c++) {
-          allCards.push(pCards[c]);
-        }
-        if (pCards.length < 12) {
-          reachedEnd = true;
-          break;
+      var entries = [];
+      var seenIds = {};
+      var hasFullPageCoverage = false;
+      var ssrPagesFetched = 0;
+      var sourceMode = 'ssr_full';
+
+      if (useFullCdnCatalog && metaItems) {
+        var matched = matchCatalogFromCdn(metaItems, urlFilters);
+        // Validar se o match do catálogo CDN cobriu a vitrine de forma consistente
+        if (matched.length >= page1Nodes.length) {
+          sourceMode = 'cdn_full';
+          hasFullPageCoverage = true;
+          // Incluir primeiro quaisquer nós da Página 1 e todos os itens em estoque do filtro
+          for (var mi = 0; mi < matched.length; mi++) {
+            var mId = matched[mi].id;
+            if (seenIds[mId]) continue;
+            seenIds[mId] = true;
+            entries.push({
+              id: mId,
+              origIdx: mi,
+              el: page1ById[mId] || null,
+              m: normalizeMeta(matched[mi].m, page1ById[mId] || null, mi)
+            });
+          }
+          // Garantir que nenhum item em estoque já presente na Página 1 fique de fora
+          for (var pk = 0; pk < page1Nodes.length; pk++) {
+            var pkId = String(page1Nodes[pk].getAttribute('data-product-id') || '').trim();
+            if (pkId && !seenIds[pkId]) {
+              var rawM = metaItems[pkId];
+              if (!rawM || rawM.sz > 0) {
+                seenIds[pkId] = true;
+                entries.push({
+                  id: pkId,
+                  origIdx: entries.length,
+                  el: page1Nodes[pk],
+                  m: normalizeMeta(rawM, page1Nodes[pk], pk)
+                });
+              }
+            }
+          }
         }
       }
 
-      var seenIds = {};
-      var entries = [];
-      for (var idx = 0; idx < allCards.length; idx++) {
-        var el = allCards[idx];
-        var pid = String(el.getAttribute('data-product-id') || '').trim();
-        if (!pid || seenIds[pid]) continue;
-        seenIds[pid] = true;
-        var m = metaItems[pid] || fallbackMetaFromCard(el, idx);
-        entries.push({
-          id: pid,
-          origIdx: idx,
-          el: el,
-          m: m
-        });
+      // Caminho SSR Nativo (páginas <= 12 ou fallback caso CDN não tenha sido usado)
+      if (entries.length === 0) {
+        var allSsrCards = page1Nodes.slice();
+        var reachedSsrEnd = !hasLoadMore;
+
+        for (var i = 0; i < pageResults.length; i++) {
+          if (!pageResults[i].ok) break;
+          ssrPagesFetched++;
+          var pCards = pageResults[i].cards;
+          for (var c = 0; c < pCards.length; c++) {
+            allSsrCards.push(pCards[c]);
+          }
+          if (pCards.length < 12) {
+            reachedSsrEnd = true;
+            break;
+          }
+        }
+        if (1 + ssrPagesFetched >= estPages) reachedSsrEnd = true;
+        hasFullPageCoverage = reachedSsrEnd;
+
+        var mMap = metaItems || {};
+        for (var idx = 0; idx < allSsrCards.length; idx++) {
+          var el = allSsrCards[idx];
+          var pid = String(el.getAttribute('data-product-id') || '').trim();
+          if (!pid || seenIds[pid]) continue;
+          seenIds[pid] = true;
+          entries.push({
+            id: pid,
+            origIdx: idx,
+            el: el,
+            m: normalizeMeta(mMap[pid], el, idx)
+          });
+        }
       }
 
       if (entries.length <= 1) {
@@ -581,25 +1199,19 @@
         return;
       }
 
-      var ordered = orderAllFilteredEntries(entries, !!ctx.outlet);
-      var orderedEls = [];
-      var frag = d.createDocumentFragment();
-      for (var o = 0; o < ordered.length; o++) {
-        orderedEls.push(ordered[o].el);
-        frag.appendChild(ordered[o].el);
-      }
+      var ordered = orderAllFilteredEntriesV2(entries, !!ctx.outlet);
+      var initialBatch = hasFullPageCoverage ? Math.min(36, ordered.length) : ordered.length;
 
-      // Remover apenas os cards antigos e inserir o fragmento ordenado preservando eventuais elementos auxiliares
-      var currentCards = grid.querySelectorAll('.js-item-product');
-      for (var r = 0; r < currentCards.length; r++) {
-        if (currentCards[r].parentNode === grid) {
-          grid.removeChild(currentCards[r]);
-        }
-      }
-      grid.appendChild(frag);
+      installVirtualCuratedPagination(
+        grid,
+        ordered,
+        initialBatch,
+        templateCard,
+        hasFullPageCoverage,
+        seenIds,
+        ssrPagesFetched
+      );
 
-      hydrateCardsVisibilityAndImages(orderedEls);
-      installScrollPaginationSync(grid, seenIds, extraPagesLoaded, reachedEnd);
       ctx.liberar();
 
       try {
@@ -610,14 +1222,26 @@
         var evData = {
           send_to: 'G-QK83GW3WCR',
           engine_mode: ctx.modo,
+          engine_v: 2,
+          source_mode: sourceMode,
+          full_coverage: hasFullPageCoverage,
           outlet: !!ctx.outlet,
           cards_ordered: ordered.length,
-          extra_pages: extraPagesLoaded,
           top12_4plus: top12Healthy,
           elapsed_ms: Date.now() - tStart
         };
         if (w.gtagTN) w.gtagTN('event', 'tg_vitrine_filtro_ok', evData);
-        if (w.dataLayer) w.dataLayer.push({ event: 'tg_vitrine_filtro_ok', cards_ordered: ordered.length, top12_4plus: top12Healthy, elapsed_ms: evData.elapsed_ms });
+        if (w.dataLayer) {
+          w.dataLayer.push({
+            event: 'tg_vitrine_filtro_ok',
+            engine_v: 2,
+            source_mode: sourceMode,
+            full_coverage: hasFullPageCoverage,
+            cards_ordered: ordered.length,
+            top12_4plus: top12Healthy,
+            elapsed_ms: evData.elapsed_ms
+          });
+        }
       } catch (_) {}
     })['catch'](function () {
       off('exec_erro');

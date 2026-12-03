@@ -63,15 +63,15 @@
   function isColorClash(m1, m2) {
     var c1 = m1.c, c2 = m2.c;
     if ((c1 === 'Verde' && (c2 === 'Vermelho/Vinho' || m2.sc === 'Pink' || c2 === 'Roxo/Lilás')) ||
-        (c2 === 'Verde' && (c1 === 'Vermelho/Vinho' || m1.sc === 'Pink' || c1 === 'Roxo/Lilás'))) {
+      (c2 === 'Verde' && (c1 === 'Vermelho/Vinho' || m1.sc === 'Pink' || c1 === 'Roxo/Lilás'))) {
       return true;
     }
     if ((m1.sc === 'Pink' && (c2 === 'Amarelo' || c2 === 'Laranja' || m2.sc === 'Caramelo')) ||
-        (m2.sc === 'Pink' && (c1 === 'Amarelo' || c1 === 'Laranja' || m1.sc === 'Caramelo'))) {
+      (m2.sc === 'Pink' && (c1 === 'Amarelo' || c1 === 'Laranja' || m1.sc === 'Caramelo'))) {
       return true;
     }
     if ((c1 === 'Roxo/Lilás' && (c2 === 'Amarelo' || c2 === 'Laranja' || c2 === 'Marrom')) ||
-        (c2 === 'Roxo/Lilás' && (c1 === 'Amarelo' || c1 === 'Laranja' || c1 === 'Marrom'))) {
+      (c2 === 'Roxo/Lilás' && (c1 === 'Amarelo' || c1 === 'Laranja' || c1 === 'Marrom'))) {
       return true;
     }
     return false;
@@ -552,7 +552,7 @@
       if (filters.catToken) {
         var ch = m.ch || [];
         if (ch.indexOf(filters.catToken) === -1 &&
-            (!filters.catHandleFallback || ch.indexOf(filters.catHandleFallback) === -1)) {
+          (!filters.catHandleFallback || ch.indexOf(filters.catHandleFallback) === -1)) {
           continue;
         }
       }
@@ -563,9 +563,9 @@
         for (var c = 0; c < filters.mCategoria.length; c++) {
           var targetMc = filters.mCategoria[c];
           if (itemMc === targetMc ||
-              (targetMc === 'short' && itemMc === 'shorts') ||
-              (targetMc === 'shorts' && itemMc === 'short') ||
-              (targetMc === 'blusa' && itemMc === 'camisa')) {
+            (targetMc === 'short' && itemMc === 'shorts') ||
+            (targetMc === 'shorts' && itemMc === 'short') ||
+            (targetMc === 'blusa' && itemMc === 'camisa')) {
             okMc = true;
             break;
           }
@@ -860,7 +860,7 @@
           return Promise.resolve(parsed.d.items);
         }
       }
-    } catch (_) {}
+    } catch (_) { }
 
     var ctl = new AbortController();
     var tm = setTimeout(function () { ctl.abort(); }, 2200);
@@ -876,7 +876,7 @@
           if (w.sessionStorage) {
             w.sessionStorage.setItem(cacheKey, JSON.stringify({ u: metaUrl, d: json }));
           }
-        } catch (_) {}
+        } catch (_) { }
         return json.items;
       });
   }
@@ -906,7 +906,7 @@
         try {
           var parsed = JSON.parse(trimmed);
           if (parsed && typeof parsed.html === 'string') html = parsed.html;
-        } catch (_) {}
+        } catch (_) { }
       }
       var doc = new DOMParser().parseFromString(html, 'text/html');
       return Array.prototype.slice.call(doc.querySelectorAll('.js-item-product[data-product-id]'));
@@ -977,7 +977,7 @@
               if (full.pathname === w.location.pathname) {
                 this.__tgBlockNative = true;
               }
-            } catch (_) {}
+            } catch (_) { }
           }
           return origOpen.apply(this, arguments);
         };
@@ -1041,7 +1041,7 @@
                 }
               }
             }
-          } catch (_) {}
+          } catch (_) { }
           return origOpen2.apply(this, arguments);
         };
       }
@@ -1242,7 +1242,7 @@
             elapsed_ms: evData.elapsed_ms
           });
         }
-      } catch (_) {}
+      } catch (_) { }
     })['catch'](function () {
       off('exec_erro');
     });

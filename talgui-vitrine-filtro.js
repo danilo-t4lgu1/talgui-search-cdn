@@ -190,10 +190,13 @@
     }
 
     function makePairObj(a, b) {
+      var oneLaunch = Boolean(a.m.wl) !== Boolean(b.m.wl);
       var aHero = a.m.r === 1, bHero = b.m.r === 1;
-      var aFirst = (aHero !== bHero)
-        ? aHero
-        : (leadMetric(a) !== leadMetric(b) ? leadMetric(a) > leadMetric(b) : a.origIdx <= b.origIdx);
+      var aFirst = oneLaunch
+        ? !a.m.wl
+        : ((aHero !== bHero)
+          ? aHero
+          : (leadMetric(a) !== leadMetric(b) ? leadMetric(a) > leadMetric(b) : a.origIdx <= b.origIdx));
       var left = aFirst ? a : b;
       var right = aFirst ? b : a;
 
@@ -205,11 +208,12 @@
       var grdB = (minSz >= 6 ? 260 : (minSz === 5 ? 190 : (minSz === 4 ? 95 : 0))) + (sumSz * 28);
       var coreB = (left.m.ci && right.m.ci) ? 55 : 0;
       var contrastB = (left.m.r === 1 && right.m.r === 0) ? 95 : 0;
+      var launchB = oneLaunch ? 165 : ((left.m.wl && right.m.wl) ? -210 : 0);
       var distB = (left.m.bm && right.m.bm && left.m.bm !== right.m.bm) ? 60 : -95;
       var penR = (left.m.r < 0 ? 110 : 0) + (right.m.r < 0 ? 75 : 0);
 
       var commScore = Math.min(leadMetric(left), 540) * 0.55 + Math.min(rightMetric(right), 460) * 0.35;
-      var totalScore = commScore + colH + bgH + frH + grdB + coreB + contrastB + distB - penR;
+      var totalScore = commScore + colH + bgH + frH + grdB + coreB + contrastB + launchB + distB - penR;
 
       return {
         p1: left,
@@ -222,6 +226,7 @@
         c: left.m.c,
         cf: left.m.cf,
         pat: left.m.pat,
+        hasLaunch: Boolean(left.m.wl || right.m.wl),
         pure: left.m.sc === right.m.sc && left.m.bg === right.m.bg && left.m.fr === right.m.fr,
         pairScore: totalScore
       };
@@ -246,10 +251,39 @@
 
       var usedInFr = {};
 
+      // Passagem 1-Lançamento: Parear Lançamentos Semanais (`wl === 1`) com Veteranas (`!wl`) da mesma cor e silhueta!
+      var frLaunches = [], frVets = [];
+      for (var li = 0; li < fPool.length; li++) {
+        if (fPool[li].m.wl) frLaunches.push(fPool[li]);
+        else frVets.push(fPool[li]);
+      }
+      for (var lw = 0; lw < frLaunches.length; lw++) {
+        var lIt = frLaunches[lw];
+        if (usedInFr[lIt.id]) continue;
+        var bestVi = -1, bestVSc = 100;
+        for (var vi = 0; vi < frVets.length; vi++) {
+          var vIt = frVets[vi];
+          if (usedInFr[vIt.id] || vIt.m.c !== lIt.m.c || vIt.m.pat !== lIt.m.pat) continue;
+          var vSc = (vIt.m.sc === lIt.m.sc ? 220 : 90) +
+            (vIt.m.bg === lIt.m.bg ? 150 : -50) +
+            (vIt.m.g === lIt.m.g ? 110 : 40) +
+            (vIt.m.bm !== lIt.m.bm ? 60 : -100) +
+            leadMetric(vIt) * 0.45;
+          if (vSc > bestVSc) { bestVSc = vSc; bestVi = vi; }
+        }
+        if (bestVi !== -1) {
+          var chosenVet = frVets[bestVi];
+          usedInFr[chosenVet.id] = true;
+          usedInFr[lIt.id] = true;
+          allPairs.push(makePairObj(chosenVet, lIt));
+        }
+      }
+
       // Passagem 1A: Pares Puros (mesmo subtom `sc` + mesmo fundo `bg` + mesmo `pat`) com Hero + Carona
       var bucketMap = {};
       for (var bi = 0; bi < fPool.length; bi++) {
         var e = fPool[bi];
+        if (usedInFr[e.id]) continue;
         var bKey = e.m.sc + '|' + e.m.bg + '|' + e.m.pat;
         if (!bucketMap[bKey]) bucketMap[bKey] = [];
         bucketMap[bKey].push(e);
@@ -388,6 +422,8 @@
 
           // Evitar choque cromático direto entre fileiras / metade da linha Desktop
           if (isColorClash(cp.p1.m, prev.p2.m)) eff -= 480;
+          // Intercalar pares com Lançamento Semanal para nunca monopolizar 100% das posições iniciais
+          if (cp.hasLaunch && prev.hasLaunch) eff -= 195;
 
           var palBridge = (cp.cf === prev.cf)
             ? 95

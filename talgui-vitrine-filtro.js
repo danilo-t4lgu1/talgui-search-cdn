@@ -673,7 +673,7 @@
     var pad = card.querySelector('.js-item-image-padding');
     if (pad) {
       pad.setAttribute('data-store', 'product-item-image-' + pid);
-      pad.style.paddingBottom = (m.ar || 125) + '%';
+      // Preservar o padding-bottom uniforme do tema (settings.product_img_height / width) já presente no templateCard!
     }
 
     var imgWrap = card.querySelector('.item-image');
@@ -939,6 +939,7 @@
       for (var i = renderedCursor; i < end; i++) {
         var item = orderedList[i];
         var cardNode = item.el || materializeCardFromTemplate(templateCard, item.id, item.m);
+        cardNode.__tgVfOwned = true;
         item.el = cardNode;
         newCards.push(cardNode);
         frag.appendChild(cardNode);
@@ -959,10 +960,27 @@
     renderNextChunk(initialBatchSize);
 
     if (hasFullPageCoverage) {
-      // Desativar completamente a paginação crua da NuvemShop para nunca injetar páginas desordenadas!
+      // Desativar completamente a paginação crua da NuvemShop (LS.hybridScroll via fetch/XHR + MutationObserver)
       var nativeControls = d.querySelectorAll('.js-load-more, #js-infinite-scroll-spinner');
       for (var nc = 0; nc < nativeControls.length; nc++) {
-        nativeControls[nc].style.display = 'none';
+        if (nativeControls[nc].parentNode) nativeControls[nc].parentNode.removeChild(nativeControls[nc]);
+      }
+
+      if (w.fetch && !w.__TG_VF_BLOCK_NATIVE_FETCH__) {
+        w.__TG_VF_BLOCK_NATIVE_FETCH__ = true;
+        var origFetch = w.fetch;
+        w.fetch = function (input) {
+          try {
+            var uStr = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+            if (uStr && uStr.indexOf('results_only=true') !== -1) {
+              var fullF = new URL(uStr, w.location.origin);
+              if (fullF.pathname === w.location.pathname) {
+                return Promise.resolve(new Response('', { status: 200, headers: { 'Content-Type': 'text/html' } }));
+              }
+            }
+          } catch (_) { }
+          return origFetch.apply(this, arguments);
+        };
       }
 
       if (w.XMLHttpRequest && !w.__TG_VF_BLOCK_NATIVE_SCROLL__) {
@@ -985,6 +1003,21 @@
           if (this.__tgBlockNative) return;
           return origSend.apply(this, arguments);
         };
+      }
+
+      if (w.MutationObserver) {
+        var guardObs = new MutationObserver(function (mutations) {
+          for (var gm = 0; gm < mutations.length; gm++) {
+            var gAdded = mutations[gm].addedNodes;
+            for (var gn = 0; gn < gAdded.length; gn++) {
+              var gNode = gAdded[gn];
+              if (gNode && gNode.nodeType === 1 && gNode.matches && gNode.matches('.js-item-product') && !gNode.__tgVfOwned) {
+                if (gNode.parentNode) gNode.parentNode.removeChild(gNode);
+              }
+            }
+          }
+        });
+        guardObs.observe(gridEl, { childList: true });
       }
 
       // Sentinela de rolagem suave que materializa +24 cards já ordenados da memória em <2ms

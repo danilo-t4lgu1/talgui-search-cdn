@@ -484,7 +484,7 @@
     return flat;
   }
 
-  function orderAllFilteredEntriesV2(entries, isOutlet) {
+  function orderAllFilteredEntriesV2(entries, isOutlet, isPriceShowcase) {
     var used = {};
     var finalOrder = [];
 
@@ -510,8 +510,14 @@
       }
     }
 
-    // Banda 1: Grade Completa Editorial (4 a 6 tamanhos com miolo central P/M ou 38/40 íntegro)
-    runBand(function (e) { return e.m.sz >= 4 && e.m.ci === 1; });
+    if (isPriceShowcase) {
+      // Presenteie Até (min_price= / max_price=): blindagem reforçada de grade cheia (5-6 tamanhos com miolo central íntegro) no topo!
+      runBand(function (e) { return e.m.sz >= 5 && e.m.ci === 1; });
+      runBand(function (e) { return e.m.sz === 4 && e.m.ci === 1; });
+    } else {
+      // Banda 1: Grade Completa Editorial (4 a 6 tamanhos com miolo central P/M ou 38/40 íntegro)
+      runBand(function (e) { return e.m.sz >= 4 && e.m.ci === 1; });
+    }
 
     // Banda 2: Grade Saudável Complementar (4+ tamanhos sem miolo ou 3 tamanhos com miolo central íntegro)
     runBand(function (e) { return e.m.sz >= 4 || (e.m.sz === 3 && e.m.ci === 1); });
@@ -1268,7 +1274,8 @@
         return;
       }
 
-      var ordered = orderAllFilteredEntriesV2(entries, !!ctx.outlet);
+      var isPriceShowcase = urlFilters.maxPrice !== null || urlFilters.minPrice !== null;
+      var ordered = orderAllFilteredEntriesV2(entries, !!ctx.outlet, isPriceShowcase);
       var initialBatch = hasFullPageCoverage ? Math.min(36, ordered.length) : ordered.length;
 
       installVirtualCuratedPagination(

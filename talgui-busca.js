@@ -4606,7 +4606,10 @@ function tgQvPintarTamanhos(S) {
     if (!t.disponivel) { b.setAttribute('aria-disabled', 'true'); b.setAttribute('aria-label', t.rotulo + ', esgotado'); } else { algum = true; }
     (function (tt, idx) {
       b.addEventListener('click', function () {
-        if (!tt.disponivel || S.ocupado) { return; }
+        // durante a adicao o botao ja diz "Adicionando…"; um aviso aqui seria apagado pelo resultado da sacola
+        if (S.ocupado) { return; }
+        // UX-06 (15/12): tamanho esgotado responde com a mesma frase da troca de cor, sem mexer no tamanho escolhido
+        if (!tt.disponivel) { S.msg = 'O tamanho ' + tt.rotulo + ' não está disponível nesta cor.'; S.msgErro = false; tgQvAtualizarRodape(S); return; }
         if (S.confirmado) { S.confirmado = false; clearTimeout(S.tOk); }
         S.tam = S.tam === tt.rotulo ? null : tt.rotulo;
         S.msg = ''; S.msgErro = false;
@@ -6928,6 +6931,19 @@ function tgPgFortes(lista, res) {
   return out;
 }
 function tgPgSemMovimento() { try { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { return false; } }
+// UX-05 (15/12, Clarity uebiiv): o rolar infinito nativo da Nuvem (LS.hybridScroll) continua rodando por baixo da nossa grade e grava
+// ?mpage=N com a URL montada a partir de LS.urlParams, lido so no carregamento. Sem isto, tg_ord e os filtros somem da URL ao rolar e o "+"
+// do termo vira "%2B" (o LS.getUrlParams nao troca "+" por espaco). Mantem LS.urlParams igual a URL atual (decodificada, sem mpage/mchunks).
+function tgPgSincParamsLS() {
+  var p, sp, k;
+  try {
+    p = window.LS && window.LS.urlParams;
+    if (!p || typeof p !== 'object') { return; }
+    sp = new URLSearchParams(window.location.search);
+    for (k in p) { if (Object.prototype.hasOwnProperty.call(p, k)) { delete p[k]; } }
+    sp.forEach(function (v, n) { if (n !== 'mpage' && n !== 'mchunks') { p[n] = v; } });
+  } catch (e) {}
+}
 // Monta a pagina de resultados. Devolve true se montou (so entao a lista nativa so some).
 // Filtros que valem juntos: chip de categoria/ocasiao (troca a lista-base pela busca do chip), Novidades, tamanhos (varios) e cores (varias).
 function tgPgMontar(q, cat, res) {
@@ -7168,6 +7184,7 @@ function tgPgMontar(q, cat, res) {
       qs = sp.toString().replace(/%2C/gi, ',');
       window.history.replaceState(window.history.state, '', window.location.pathname + (qs ? '?' + qs : '') + (window.location.hash || ''));
     } catch (e) {}
+    tgPgSincParamsLS();
   }
   function urlLer() {
     var sp, v, partes, j, k, ids, validas, precisaNov = false;
@@ -7409,6 +7426,7 @@ function tgPgMontar(q, cat, res) {
   else if (res.tamanho) { aviso = tgAcAviso(res.tamanho); }
   else if (!grupoQ && !tgPgCasaNome(res.consultaUsada || q, itens.slice(0, 6))) { aviso = el('div', { 'class': 'tg-busca-aviso-nome', role: 'status' }, ['Não encontramos “' + String(q).trim().slice(0, 60) + '”. Veja peças com nome parecido:']); }
   var precisaNov = urlLer();
+  tgPgSincParamsLS();
   // chips acima da barra (Danilo, 24/11): ficam a vista, com respiro, e a barra (Ordenar, Tamanho, Cor, grade) gruda no topo ao rolar
   filhos = [tgConselheira(), voce, fraseOc, contador, aviso, chipsLinha, barra, ordCab, grade, vazio, mais, verNov];
   raiz = el('section', { id: 'tg-busca-resultados', 'class': 'tg-busca-pagina' + (ocId ? ' tg-busca-pagina-oc' : ''), 'aria-label': 'Resultados da busca' }, filhos);
@@ -9396,7 +9414,10 @@ function tgQvPintarTamanhos(S) {
     if (!t.disponivel) { b.setAttribute('aria-disabled', 'true'); b.setAttribute('aria-label', t.rotulo + ', esgotado'); } else { algum = true; }
     (function (tt, idx) {
       b.addEventListener('click', function () {
-        if (!tt.disponivel || S.ocupado) { return; }
+        // durante a adicao o botao ja diz "Adicionando…"; um aviso aqui seria apagado pelo resultado da sacola
+        if (S.ocupado) { return; }
+        // UX-06 (15/12): tamanho esgotado responde com a mesma frase da troca de cor, sem mexer no tamanho escolhido
+        if (!tt.disponivel) { S.msg = 'O tamanho ' + tt.rotulo + ' não está disponível nesta cor.'; S.msgErro = false; tgQvAtualizarRodape(S); return; }
         if (S.confirmado) { S.confirmado = false; clearTimeout(S.tOk); }
         S.tam = S.tam === tt.rotulo ? null : tt.rotulo;
         S.msg = ''; S.msgErro = false;
@@ -11551,6 +11572,19 @@ function tgPgFortes(r) {
   return m;
 }
 
+// UX-05 (15/12, Clarity uebiiv): o rolar infinito nativo da Nuvem (LS.hybridScroll) continua rodando por baixo da nossa grade e grava
+// ?mpage=N com a URL montada a partir de LS.urlParams, lido so no carregamento. Sem isto, tg_ord e os filtros somem da URL ao rolar e o "+"
+// do termo vira "%2B" (o LS.getUrlParams nao troca "+" por espaco). Mantem LS.urlParams igual a URL atual (decodificada, sem mpage/mchunks).
+function tgPgSincParamsLS() {
+  var p, sp, k;
+  try {
+    p = window.LS && window.LS.urlParams;
+    if (!p || typeof p !== 'object') { return; }
+    sp = new URLSearchParams(window.location.search);
+    for (k in p) { if (Object.prototype.hasOwnProperty.call(p, k)) { delete p[k]; } }
+    sp.forEach(function (v, n) { if (n !== 'mpage' && n !== 'mchunks') { p[n] = v; } });
+  } catch (e) {}
+}
 // Monta a pagina de resultados. Devolve true se montou (so entao a lista nativa so some).
 // Filtros que valem juntos: chip de categoria/ocasiao (troca a lista-base pela busca do chip), Novidades, tamanhos (varios) e cores (varias).
 function tgPgMontar(q, cat, res) {
@@ -11791,6 +11825,7 @@ function tgPgMontar(q, cat, res) {
       qs = sp.toString().replace(/%2C/gi, ',');
       window.history.replaceState(window.history.state, '', window.location.pathname + (qs ? '?' + qs : '') + (window.location.hash || ''));
     } catch (e) {}
+    tgPgSincParamsLS();
   }
   function urlLer() {
     var sp, v, partes, j, k, ids, validas, precisaNov = false;
@@ -12050,6 +12085,7 @@ function tgPgMontar(q, cat, res) {
   else if (res.tamanho) { aviso = tgAcAviso(res.tamanho); }
   else if (!grupoQ && !tgPgCasaNome(res.consultaUsada || q, itens.slice(0, 6))) { aviso = el('div', { 'class': 'tg-busca-aviso-nome', role: 'status' }, ['Não encontramos “' + String(q).trim().slice(0, 60) + '”. Veja peças com nome parecido:']); }
   var precisaNov = urlLer();
+  tgPgSincParamsLS();
   // chips acima da barra (Danilo, 24/11): ficam a vista, com respiro, e a barra (Ordenar, Tamanho, Cor, grade) gruda no topo ao rolar
   filhos = [tgConselheira(), voce, fraseOc, contador, aviso, chipsLinha, barra, grade, vazio, mais, verNov];
   raiz = el('section', { id: 'tg-busca-resultados', 'class': 'tg-busca-pagina' + (ocId ? ' tg-busca-pagina-oc' : ''), 'aria-label': 'Resultados da busca' }, filhos);

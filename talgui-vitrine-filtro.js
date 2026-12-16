@@ -1,17 +1,14 @@
 /*!
- * Talgui Storefront Strategic Filter Vitrine Engine v2.0.0 (talgui-vitrine-filtro.js)
+ * Talgui Storefront Strategic Filter Vitrine Engine v2.1.0 (talgui-vitrine-filtro.js)
  * Contrato: window.TG_VF_CTX (tg-vitrine-filtro.js.tpl @ tema Morelia)
  *
- * Novidades V2:
- *   1. Ordenação de 100% dos produtos da página filtrada (fim da costura na pos. 32 / fim de HTTP 429):
- *      - Páginas <= 12 págs (<= 144 itens): coleta 100% dos cards nativos via SSR paralelo e pagina em memória.
- *      - Páginas > 12 págs (ex.: max_price=150 com 473 peças, Outlet amplo): filtra 100% do catálogo em estoque
- *        direto do índice CDN em <15ms e materializa cards fiéis ao Morelia sob demanda no scroll (24 por lote).
- *   2. Curadoria Visual Real (Mobile 2 col & Desktop 4 col):
- *      - Coerência estrita de enquadramento corporal / silhueta por linha e quarteto (`fr`).
- *      - Coerência de fundo fotográfico de estúdio (`bg`: Branco Frio vs Editorial Areia vs Externo).
- *      - 26 subtons cromáticos (`sc`), separação Liso vs Estampado (`pat`) e pontes harmônicas sem choque cromático.
- *      - Pareamento HERO (#Esquerda) + CARONA (#Direita) com peso promocional calibrado no Outlet.
+ * Novidades V2.1:
+ *   - Curadoria especializada para Filtros de Cor isolado (`6t -> 5t -> 4t -> 3t -> 2t -> 1t` + ritmo Mobile + fundo).
+ *   - Curadoria editorial Mobile View para Filtros de Tamanho isolado (cor com cor + fundo com fundo + silhueta).
+ *   - Curadoria especializada para Filtro conjunto Cor + Tamanho (fundo + silhueta + grade/comercial).
+ *   - Mantém V2 completo para Preço (`Presenteie Até`), Outlet e `M Categoria`:
+ *     1. Ordenação de 100% dos produtos da página filtrada (SSR <= 12 págs ou CDN > 12 págs).
+ *     2. Curadoria Visual Real (Mobile 2 col & Desktop 4 col).
  */
 (function () {
   'use strict';
@@ -484,11 +481,262 @@
     return flat;
   }
 
-  function orderAllFilteredEntriesV2(entries, isOutlet, isPriceShowcase) {
+  function curateMobileVisualBand(bandEntries, isOutlet, mode, prevTrailingHint) {
+    if (bandEntries.length <= 1) return bandEntries.slice();
+
+    function itemComm(e) {
+      return isOutlet ? (e.m.os || 0) : (e.m.hs || 0);
+    }
+    function rightComm(e) {
+      return isOutlet ? (e.m.os || 0) : (e.m.ds || 0);
+    }
+
+    function pairScoreForMode(a, b) {
+      var bgH = pairBgHarmony(a.m, b.m);
+      var frH = pairFramingHarmony(a.m, b.m);
+      var colH = pairColorHarmony(a.m, b.m);
+      var distB = (a.m.bm && b.m.bm && a.m.bm !== b.m.bm) ? 55 : -85;
+      var comm = Math.min(itemComm(a), 540) * 0.42 + Math.min(rightComm(b), 460) * 0.28;
+      var coreB = (a.m.ci && b.m.ci) ? 95 : ((a.m.ci || b.m.ci) ? 35 : 0);
+
+      if (mode === 'color_only') {
+        return bgH * 1.65 + frH * 1.25 + colH * 0.55 + coreB + distB + comm;
+      }
+      if (mode === 'size_only') {
+        var exactSc = (a.m.pat === b.m.pat && a.m.sc === b.m.sc) ? 520 : 0;
+        return exactSc + colH * 1.55 + bgH * 1.65 + frH * 1.15 + coreB * 0.6 + distB + comm * 0.75;
+      }
+      // color_and_size
+      var minSz = Math.min(a.m.sz || 0, b.m.sz || 0);
+      var szDepth = minSz * 45 + ((a.m.sz || 0) + (b.m.sz || 0)) * 20;
+      return bgH * 1.6 + frH * 1.3 + colH * 0.6 + szDepth + coreB + distB + comm;
+    }
+
+    function buildPair(a, b) {
+      var aScore = itemComm(a) + (a.m.ci ? 45 : 0) + (mode === 'color_and_size' ? (a.m.sz || 0) * 20 : 0);
+      var bScore = itemComm(b) + (b.m.ci ? 45 : 0) + (mode === 'color_and_size' ? (b.m.sz || 0) * 20 : 0);
+      var left = aScore >= bScore ? a : b;
+      var right = aScore >= bScore ? b : a;
+      return {
+        p1: left,
+        p2: right,
+        bg: left.m.bg !== undefined ? left.m.bg : 0,
+        bgT: left.m.bgT !== undefined ? left.m.bgT : 8,
+        sc: left.m.sc || 'Outros',
+        c: left.m.c || 'Outros',
+        pat: left.m.pat || 0,
+        fr: left.m.fr || 'BA',
+        g: left.m.g || 'Blusas',
+        sameBg: (left.m.bg === right.m.bg),
+        sameSc: (left.m.sc === right.m.sc && left.m.pat === right.m.pat),
+        score: pairScoreForMode(left, right),
+        commPower: (itemComm(left) + itemComm(right)) / 2 + (left.m.ci && right.m.ci ? 60 : 0)
+      };
+    }
+
+    var pool = bandEntries.slice().sort(function (a, b) {
+      return (itemComm(b) + (b.m.ci ? 40 : 0)) - (itemComm(a) + (a.m.ci ? 40 : 0));
+    });
+
+    var trailingSingleton = null;
+    if (pool.length % 2 === 1) {
+      // Em banda ímpar, reservar o item menos forte comercialmente para o final da banda
+      trailingSingleton = pool.pop();
+    }
+
+    var used = {};
+    var pairs = [];
+
+    function pairFromBucket(bucket) {
+      var rem = [];
+      var bUsed = {};
+      for (var i = 0; i < bucket.length; i++) {
+        var a = bucket[i];
+        if (bUsed[a.id] || used[a.id]) continue;
+        var bestJ = -1;
+        var bestSc = -1e9;
+        for (var j = i + 1; j < bucket.length; j++) {
+          var b = bucket[j];
+          if (bUsed[b.id] || used[b.id]) continue;
+          var sc = pairScoreForMode(a, b);
+          if (sc > bestSc) {
+            bestSc = sc;
+            bestJ = j;
+          }
+        }
+        if (bestJ !== -1) {
+          bUsed[a.id] = true;
+          bUsed[bucket[bestJ].id] = true;
+          used[a.id] = true;
+          used[bucket[bestJ].id] = true;
+          pairs.push(buildPair(a, bucket[bestJ]));
+        } else {
+          rem.push(a);
+        }
+      }
+      return rem;
+    }
+
+    if (mode === 'size_only') {
+      // 1A: Cor exata (subtom + liso/estampado) + Mesmo fundo (bg) + Mesma silhueta (fr)
+      var bExact = {};
+      for (var i1 = 0; i1 < pool.length; i1++) {
+        var e1 = pool[i1];
+        var k1 = e1.m.sc + '|' + e1.m.pat + '|' + e1.m.bg + '|' + e1.m.fr;
+        if (!bExact[k1]) bExact[k1] = [];
+        bExact[k1].push(e1);
+      }
+      Object.keys(bExact).forEach(function (k) { pairFromBucket(bExact[k]); });
+
+      // 1B: Cor exata + Mesmo fundo (silhueta próxima)
+      var bColorBg = {};
+      for (var i2 = 0; i2 < pool.length; i2++) {
+        if (used[pool[i2].id]) continue;
+        var e2 = pool[i2];
+        var k2 = e2.m.sc + '|' + e2.m.pat + '|' + e2.m.bg;
+        if (!bColorBg[k2]) bColorBg[k2] = [];
+        bColorBg[k2].push(e2);
+      }
+      Object.keys(bColorBg).forEach(function (k) { pairFromBucket(bColorBg[k]); });
+
+      // 1C: Mesma família de cor + Mesmo fundo
+      var bFamBg = {};
+      for (var i3 = 0; i3 < pool.length; i3++) {
+        if (used[pool[i3].id]) continue;
+        var e3 = pool[i3];
+        var k3 = e3.m.c + '|' + e3.m.pat + '|' + e3.m.bg;
+        if (!bFamBg[k3]) bFamBg[k3] = [];
+        bFamBg[k3].push(e3);
+      }
+      Object.keys(bFamBg).forEach(function (k) { pairFromBucket(bFamBg[k]); });
+    } else {
+      // color_only e color_and_size: priorizar Mesmo Fundo (bg) + Mesma Silhueta (fr)
+      var bBgFr = {};
+      for (var j1 = 0; j1 < pool.length; j1++) {
+        var ej = pool[j1];
+        var kj = ej.m.bg + '|' + ej.m.fr;
+        if (!bBgFr[kj]) bBgFr[kj] = [];
+        bBgFr[kj].push(ej);
+      }
+      Object.keys(bBgFr).forEach(function (k) { pairFromBucket(bBgFr[k]); });
+
+      // Mesmo Fundo (bg)
+      var bBgOnly = {};
+      for (var j2 = 0; j2 < pool.length; j2++) {
+        if (used[pool[j2].id]) continue;
+        var ej2 = pool[j2];
+        var kj2 = String(ej2.m.bg);
+        if (!bBgOnly[kj2]) bBgOnly[kj2] = [];
+        bBgOnly[kj2].push(ej2);
+      }
+      Object.keys(bBgOnly).forEach(function (k) { pairFromBucket(bBgOnly[k]); });
+    }
+
+    // Restante global dentro da banda
+    var leftovers = [];
+    for (var l = 0; l < pool.length; l++) {
+      if (!used[pool[l].id]) leftovers.push(pool[l]);
+    }
+    pairFromBucket(leftovers);
+
+    // Sequenciamento editorial das fileiras (Grid Mobile 2 colunas)
+    var orderedPairs = [];
+    var usedPair = {};
+
+    if (mode === 'size_only') {
+      // Agrupar blocos editoriais por Fundo (`bg`) e Cor (`sc`/`c`) para transição limpa no Mobile View
+      var blockStats = {};
+      for (var pIdx = 0; pIdx < pairs.length; pIdx++) {
+        var pr = pairs[pIdx];
+        var bk = pr.bg + '|' + pr.pat + '|' + pr.sc;
+        if (!blockStats[bk]) {
+          blockStats[bk] = { bg: pr.bg, pat: pr.pat, sc: pr.sc, bestComm: pr.commPower, pairs: [] };
+        }
+        if (pr.commPower > blockStats[bk].bestComm) blockStats[bk].bestComm = pr.commPower;
+        blockStats[bk].pairs.push(pr);
+      }
+      var bgGroups = {};
+      Object.keys(blockStats).forEach(function (bk) {
+        var bObj = blockStats[bk];
+        if (!bgGroups[bObj.bg]) bgGroups[bObj.bg] = { bg: bObj.bg, bestComm: 0, count: 0, blocks: [] };
+        if (bObj.bestComm > bgGroups[bObj.bg].bestComm) bgGroups[bObj.bg].bestComm = bObj.bestComm;
+        bgGroups[bObj.bg].count += bObj.pairs.length;
+        bgGroups[bObj.bg].blocks.push(bObj);
+      });
+      var sortedBgKeys = Object.keys(bgGroups).sort(function (a, b) {
+        return (bgGroups[b].bestComm + Math.min(bgGroups[b].count, 10) * 8) -
+               (bgGroups[a].bestComm + Math.min(bgGroups[a].count, 10) * 8);
+      });
+      for (var bgK = 0; bgK < sortedBgKeys.length; bgK++) {
+        var bgGrp = bgGroups[sortedBgKeys[bgK]];
+        bgGrp.blocks.sort(function (a, b) {
+          if (a.pat !== b.pat) return a.pat - b.pat;
+          return (b.bestComm + Math.min(b.pairs.length, 6) * 15) - (a.bestComm + Math.min(a.pairs.length, 6) * 15);
+        });
+        for (var bl = 0; bl < bgGrp.blocks.length; bl++) {
+          var blkPairs = bgGrp.blocks[bl].pairs.slice().sort(function (a, b) {
+            if (a.sameSc !== b.sameSc) return a.sameSc ? -1 : 1;
+            if (a.sameBg !== b.sameBg) return a.sameBg ? -1 : 1;
+            return b.commPower - a.commPower;
+          });
+          for (var bp = 0; bp < blkPairs.length; bp++) {
+            orderedPairs.push(blkPairs[bp]);
+          }
+        }
+      }
+    } else {
+      // color_only & color_and_size: encadear fileiras mantendo continuidade de fundo (bg + bgT) e silhueta (fr)
+      while (orderedPairs.length < pairs.length) {
+        var prev = orderedPairs.length > 0 ? orderedPairs[orderedPairs.length - 1] : null;
+        var bestIdx = -1;
+        var bestEff = -1e9;
+        for (var pi = 0; pi < pairs.length; pi++) {
+          if (usedPair[pi]) continue;
+          var cand = pairs[pi];
+          var eff = cand.commPower + (cand.sameBg ? 240 : -180) + (cand.p1.m.fr === cand.p2.m.fr ? 140 : -90);
+          if (!prev && prevTrailingHint) {
+            if (cand.bg === prevTrailingHint.bg) eff += 220;
+            if (cand.fr === prevTrailingHint.fr) eff += 120;
+          }
+          if (prev) {
+            if (cand.bg === prev.bg) eff += 310 - Math.abs((cand.bgT || 8) - (prev.bgT || 8)) * 12;
+            else eff -= 240;
+            if (cand.fr === prev.fr) eff += 95;
+            if (cand.g === prev.g) eff += 45;
+          }
+          if (eff > bestEff) {
+            bestEff = eff;
+            bestIdx = pi;
+          }
+        }
+        if (bestIdx === -1) break;
+        usedPair[bestIdx] = true;
+        orderedPairs.push(pairs[bestIdx]);
+      }
+    }
+
+    var flat = [];
+    for (var fi = 0; fi < orderedPairs.length; fi++) {
+      flat.push(orderedPairs[fi].p1, orderedPairs[fi].p2);
+    }
+    if (trailingSingleton) {
+      flat.push(trailingSingleton);
+    }
+    return flat;
+  }
+
+  function orderAllFilteredEntriesV2(entries, isOutlet, isPriceShowcase, urlFilters) {
     var used = {};
     var finalOrder = [];
+    var hasColorFilter = !!(urlFilters && urlFilters.cores && urlFilters.cores.length > 0);
+    var hasSizeFilter = !!(urlFilters && urlFilters.tamanhos && urlFilters.tamanhos.length > 0);
+    var filterVisualMode = (hasColorFilter && !hasSizeFilter)
+      ? 'color_only'
+      : ((!hasColorFilter && hasSizeFilter)
+        ? 'size_only'
+        : ((hasColorFilter && hasSizeFilter) ? 'color_and_size' : 'default'));
 
-    function runBand(pred) {
+    function runBand(pred, allowOddBorrow) {
       var sub = [];
       for (var i = 0; i < entries.length; i++) {
         if (!used[entries[i].id] && pred(entries[i])) {
@@ -497,39 +745,63 @@
       }
       if (!sub.length) return;
 
-      // Se a banda anterior terminou ímpar, absorver o último item para fechar par harmônico
-      if (finalOrder.length % 2 === 1) {
+      var prevTrailingHint = null;
+      if (allowOddBorrow && finalOrder.length % 2 === 1) {
+        // Se a banda anterior terminou ímpar, absorver o último item para fechar par harmônico
         var prevOdd = finalOrder.pop();
         sub.unshift(prevOdd);
+      } else if (!allowOddBorrow && finalOrder.length % 2 === 1) {
+        prevTrailingHint = finalOrder[finalOrder.length - 1].m;
       }
 
-      var curated = curateBandV2(sub, isOutlet);
+      var curated = filterVisualMode === 'default'
+        ? curateBandV2(sub, isOutlet)
+        : curateMobileVisualBand(sub, isOutlet, filterVisualMode, prevTrailingHint);
       for (var k = 0; k < curated.length; k++) {
         used[curated[k].id] = true;
         finalOrder.push(curated[k]);
       }
     }
 
+    if (filterVisualMode === 'color_only') {
+      // Filtro isolado de Cor: hierarquia estrita de grade decrescente 6t -> 5t -> 4t -> 3t -> 2t -> 1t -> 0t
+      runBand(function (e) { return e.m.sz >= 6; }, false);
+      runBand(function (e) { return e.m.sz === 5; }, false);
+      runBand(function (e) { return e.m.sz === 4; }, false);
+      runBand(function (e) { return e.m.sz === 3; }, false);
+      runBand(function (e) { return e.m.sz === 2; }, false);
+      runBand(function (e) { return e.m.sz === 1; }, false);
+      runBand(function () { return true; }, false);
+      return finalOrder;
+    }
+
+    if (filterVisualMode === 'size_only' || filterVisualMode === 'color_and_size') {
+      // Filtro de Tamanho isolado ou Cor + Tamanho: curadoria editorial Mobile View em todos os itens com estoque
+      runBand(function (e) { return e.m.sz > 0; }, false);
+      runBand(function () { return true; }, false);
+      return finalOrder;
+    }
+
     if (isPriceShowcase) {
       // Presenteie Até (min_price= / max_price=): blindagem reforçada de grade cheia (5-6 tamanhos com miolo central íntegro) no topo!
-      runBand(function (e) { return e.m.sz >= 5 && e.m.ci === 1; });
-      runBand(function (e) { return e.m.sz === 4 && e.m.ci === 1; });
+      runBand(function (e) { return e.m.sz >= 5 && e.m.ci === 1; }, true);
+      runBand(function (e) { return e.m.sz === 4 && e.m.ci === 1; }, true);
     } else {
       // Banda 1: Grade Completa Editorial (4 a 6 tamanhos com miolo central P/M ou 38/40 íntegro)
-      runBand(function (e) { return e.m.sz >= 4 && e.m.ci === 1; });
+      runBand(function (e) { return e.m.sz >= 4 && e.m.ci === 1; }, true);
     }
 
     // Banda 2: Grade Saudável Complementar (4+ tamanhos sem miolo ou 3 tamanhos com miolo central íntegro)
-    runBand(function (e) { return e.m.sz >= 4 || (e.m.sz === 3 && e.m.ci === 1); });
+    runBand(function (e) { return e.m.sz >= 4 || (e.m.sz === 3 && e.m.ci === 1); }, true);
 
     // Banda 3: 3 tamanhos parciais
-    runBand(function (e) { return e.m.sz === 3; });
+    runBand(function (e) { return e.m.sz === 3; }, true);
 
     // Banda 4: Grades quebradas de 2 tamanhos (rodapé)
-    runBand(function (e) { return e.m.sz === 2; });
+    runBand(function (e) { return e.m.sz === 2; }, true);
 
     // Banda 5: Última peça residual (1 tamanho / sem estoque) — final absoluto da página
-    runBand(function () { return true; });
+    runBand(function () { return true; }, true);
 
     return finalOrder;
   }
@@ -570,10 +842,10 @@
       } else if (kLow === 'min_price' || kLow === 'price_min') {
         var mn = parseFloat(String(val).replace(',', '.'));
         if (!isNaN(mn) && mn >= 0) filters.minPrice = mn;
-      } else if (kLow === 'tamanho' || kLow === 'size') {
+      } else if (kLow === 'tamanho' || kLow === 'tamanhos' || kLow === 'size' || kLow === 'sizes') {
         filters.tamanhos = val.split('|').map(function (s) { return s.trim().toUpperCase(); }).filter(Boolean);
-      } else if (kLow === 'cor' || kLow === 'color') {
-        filters.cores = val.split('|').map(normToken).filter(Boolean);
+      } else if (kLow === 'cor' || kLow === 'cores' || kLow === 'color' || kLow === 'colors') {
+        filters.cores = val.split('|').map(function (s) { return normToken(s).replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim(); }).filter(Boolean);
       } else {
         filters.hasUnknownFilter = true;
       }
@@ -628,7 +900,7 @@
       }
 
       if (filters.cores && filters.cores.length > 0) {
-        var vcNorm = normToken((m.vc || '') + ' ' + (m.sc || '') + ' ' + (m.c || ''));
+        var vcNorm = normToken((m.vc || '') + ' ' + (m.sc || '') + ' ' + (m.c || '')).replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
         var okCor = false;
         for (var cl = 0; cl < filters.cores.length; cl++) {
           if (vcNorm.indexOf(filters.cores[cl]) !== -1) { okCor = true; break; }
@@ -1143,6 +1415,18 @@
     }
   }
 
+  if (w.__TG_VF_TEST_MODE__) {
+    w.__TG_VF_EXPORTS__ = {
+      orderAllFilteredEntriesV2: orderAllFilteredEntriesV2,
+      curateMobileVisualBand: curateMobileVisualBand,
+      inspectUrlFilters: inspectUrlFilters,
+      matchCatalogFromCdn: matchCatalogFromCdn,
+      normalizeMeta: normalizeMeta
+    };
+    ctx.liberar();
+    return;
+  }
+
   try {
     var grid = d.querySelector('.js-product-table');
     if (!grid) {
@@ -1275,7 +1559,10 @@
       }
 
       var isPriceShowcase = urlFilters.maxPrice !== null || urlFilters.minPrice !== null;
-      var ordered = orderAllFilteredEntriesV2(entries, !!ctx.outlet, isPriceShowcase);
+      var hasColorF = !!(urlFilters.cores && urlFilters.cores.length > 0);
+      var hasSizeF = !!(urlFilters.tamanhos && urlFilters.tamanhos.length > 0);
+      var filterVisualMode = (hasColorF && !hasSizeF) ? 'color_only' : ((!hasColorF && hasSizeF) ? 'size_only' : ((hasColorF && hasSizeF) ? 'color_and_size' : 'default'));
+      var ordered = orderAllFilteredEntriesV2(entries, !!ctx.outlet, isPriceShowcase, urlFilters);
       var initialBatch = hasFullPageCoverage ? Math.min(36, ordered.length) : ordered.length;
 
       installVirtualCuratedPagination(
@@ -1299,6 +1586,7 @@
           send_to: 'G-QK83GW3WCR',
           engine_mode: ctx.modo,
           engine_v: 2,
+          filter_visual_mode: filterVisualMode,
           source_mode: sourceMode,
           full_coverage: hasFullPageCoverage,
           outlet: !!ctx.outlet,
@@ -1311,6 +1599,7 @@
           w.dataLayer.push({
             event: 'tg_vitrine_filtro_ok',
             engine_v: 2,
+            filter_visual_mode: filterVisualMode,
             source_mode: sourceMode,
             full_coverage: hasFullPageCoverage,
             cards_ordered: ordered.length,

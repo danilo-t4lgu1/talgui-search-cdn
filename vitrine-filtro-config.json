@@ -1,9 +1,9 @@
 {
   "v": 1,
   "active": true,
-  "injetor": "3e69f3dd7241f8e703bb04b2afae9f8c6991f105",
+  "injetor": "22626c5de9c4957762d2ce25a0ec37ca56ab39ca",
   "sri": "sha384-6pwTYp5jpPH8w5u9TGO6KEM3KVzq2f+zxi9wm5YqdCPguQ+lv8vRBRcz/Emfkw8+",
   "min_loader": 1,
-  "meta": "23288fec53fc6c2daa0535e64d0609509254c3c4",
+  "meta": "80aa9b1d136ef379aaf425a2c64ccc2f2afb54ee",
   "features": {}
 }
